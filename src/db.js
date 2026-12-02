@@ -154,6 +154,22 @@ CREATE TABLE IF NOT EXISTS messages (
 CREATE INDEX IF NOT EXISTS idx_messages_pair ON messages(sender_id, recipient_id, id);
 CREATE INDEX IF NOT EXISTS idx_messages_recipient ON messages(recipient_id, read_at);
 
+-- Flammes des messages privés (une ligne par personne et par paire) : record, palier déjà fêté,
+-- rallumage déjà fêté, dernier rappel du soir
+CREATE TABLE IF NOT EXISTS flames (
+  user_id      INTEGER NOT NULL,
+  other_id     INTEGER NOT NULL,
+  best         INTEGER NOT NULL DEFAULT 0,
+  best_at      INTEGER,
+  best_start   TEXT,
+  record_new   INTEGER NOT NULL DEFAULT 0,
+  seen_level   INTEGER NOT NULL DEFAULT 0,
+  seen_start   TEXT,
+  seen_revive  TEXT,
+  reminded     TEXT,
+  PRIMARY KEY (user_id, other_id)
+);
+
 CREATE TABLE IF NOT EXISTS notifications (
   id          INTEGER PRIMARY KEY AUTOINCREMENT,
   user_id     INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,

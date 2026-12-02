@@ -9,7 +9,7 @@ import { translateLink, myLang } from '../components/translate.js';
 import { sensitive } from '../components/sensitive.js';
 import { reportDialog } from '../components/report.js';
 import { openSheet, closeSheet } from '../components/sheet.js';
-import { convRow, streakChip } from './inbox.js';
+import { convRow, streakChip, FLAME_LEVELS, flameLevel, flamesLabel } from './inbox.js';
 import { playNotifSound } from '../notify.js';
 import { readVideoInfo, uploadVideo, isVideoFile, noSave, clockLabel } from '../components/video.js';
 import { holdUpload } from '../components/uploads.js';
@@ -47,6 +47,64 @@ export function pickUser(title, onPick) {
   input.addEventListener('input', search);
   search();
   const m = modal(title, h('div', { class: 'modal-body form-stack' }, input, list));
+}
+
+// Fenêtre « Votre flamme » : palier, progression, ce qui compte aujourd'hui, record, règles, paliers
+function flameSheet(st, name) {
+  const alive = st?.flames >= 2 && st.level;
+  const lv = alive ? st.level : null;
+  const big = (e) => h('span', { class: 'flame-big', 'aria-hidden': 'true' }, e);
+  const hero = alive
+    ? h('div', { class: `flame-hero lvl-${lv.key}` }, big(lv.emoji), h('b', null, lv.name), h('span', null, `${flamesLabel(st.flames)} avec ${name}`))
+    : st?.gone
+      ? h('div', { class: 'flame-hero out' }, big('🕯️'), h('b', null, 'Flamme éteinte'), h('span', null, `${st.gone.level.emoji} ${flamesLabel(st.gone.flames)} : rallumez-la avant minuit, une vidéo chacun.`))
+      : h('div', { class: 'flame-hero none' }, big('🔥'), h('b', null, 'Pas encore de flamme'), h('span', null, `Écrivez-vous deux jours de suite, ${name} et toi, ou envoyez-vous une vidéo chacun aujourd’hui.`));
+  let progress = null;
+  if (alive && st.next) {
+    const pct = Math.max(4, Math.min(100, Math.round(((st.flames - lv.min) / (st.next.min - lv.min)) * 100)));
+    progress = h('div', { class: 'flame-progress' }, h('span', { class: 'flame-track' }, h('i', { style: { width: `${pct}%` } })), h('small', null, `Encore ${st.next.left} pour ${st.next.emoji} ${st.next.name}`));
+  } else if (alive) {
+    progress = h('div', { class: 'flame-progress' }, h('small', null, 'Le palier le plus haut : bravo à vous deux !'));
+  }
+  const row = (ok, text, gain) => h('li', { class: ok ? 'ok' : '' }, h('span', { class: 'flame-check', 'aria-hidden': 'true' }, ok ? '✓' : ''), h('span', null, text), h('b', null, gain));
+  const today = h('div', { class: 'flame-block' }, h('p', { class: 'flame-sub' }, 'Aujourd’hui'),
+    h('ul', { class: 'flame-today' },
+      row(Boolean(st?.mine && st?.theirs), 'Vous vous êtes écrit tous les deux', '+1'),
+      row(Boolean(st?.boosted), 'Une vidéo chacun', '×2'),
+      row(Boolean(st?.quick), 'Réponse éclair : en vidéo, en moins d’une heure', '+1')));
+  const best = st?.best || 0;
+  const record = best >= 2 ? h('p', { class: 'flame-record' }, `Votre record : ${flameLevel(best)?.emoji || '🔥'} ${flamesLabel(best)}`) : null;
+  const rules = h('div', { class: 'flame-block' }, h('p', { class: 'flame-sub' }, 'Comment ça marche'),
+    h('ul', { class: 'flame-rules' },
+      h('li', null, 'Chaque jour où vous vous écrivez tous les deux : +1 🔥'),
+      h('li', null, 'Une vidéo chacun dans la journée : elle compte double'),
+      h('li', null, 'Répondre en vidéo à une vidéo en moins d’une heure : +1 🔥'),
+      h('li', null, 'Un jour oublié ? Le lendemain, une vidéo chacun rallume la flamme (une fois par semaine)'),
+      h('li', null, 'Sinon, elle s’éteint à minuit (heure de Paris)')));
+  const levels = h('div', { class: 'flame-levels' }, FLAME_LEVELS.map((l) => h('span', { class: lv?.key === l.key ? 'on' : '' }, h('i', { 'aria-hidden': 'true' }, l.emoji), h('b', null, l.name), h('small', null, String(l.min)))));
+  return h('div', { class: 'flame-sheet' }, hero, progress, today, record, rules, levels);
+}
+
+// Félicitations (une seule fois chacune, décidé par le serveur) : flamme allumée, nouveau palier,
+// flamme rallumée, nouveau record
+function showCelebration(c, name) {
+  if (!c?.level) return;
+  const title = c.kind === 'lit' ? 'La flamme est allumée !' : c.kind === 'revive' ? 'Flamme rallumée !' : c.kind === 'record' ? 'Nouveau record !' : `Nouveau palier : ${c.level.name} !`;
+  document.querySelector('.flame-party')?.remove();
+  const card = h('div', { class: `flame-party lvl-${c.level.key}`, role: 'status', 'aria-live': 'polite' },
+    h('span', { class: 'flame-party-emoji', 'aria-hidden': 'true' }, c.level.emoji),
+    h('b', null, title),
+    h('small', null, `${flamesLabel(c.flames)} avec ${name}${c.record && c.kind !== 'record' ? ' · nouveau record !' : ''}`));
+  document.body.append(card);
+  let gone = false;
+  const bye = () => {
+    if (gone) return;
+    gone = true;
+    card.classList.add('out');
+    setTimeout(() => card.remove(), 300);
+  };
+  card.addEventListener('click', bye);
+  setTimeout(bye, 3000);
 }
 
 // Vidéo envoyée en message : aperçu, puis lecture au toucher (son compris), commandes du téléphone
@@ -243,8 +301,8 @@ export async function messagesView(ctx) {
       if (!body) return;
       send.disabled = true;
       try {
-        const { message, streak } = await api.post(`/api/conversations/${enc(username)}`, { body });
-        updateStreak(streak);
+        const { message, streak, celebration } = await api.post(`/api/conversations/${enc(username)}`, { body });
+        updateStreak(streak, celebration);
         input.value = '';
         input.dispatchEvent(new Event('input'));
         emojis.hidden = true;
@@ -332,13 +390,13 @@ export async function messagesView(ctx) {
         }
         const video = await uploadVideo(file, info, (step, f) => p.state(step === 'prepare' ? 'Préparation…' : `Envoi ${Math.min(99, Math.round((f || 0) * 100))} %`, step === 'prepare' ? 0 : f), memo);
         p.state('Envoi…', 1);
-        const { message, streak } = await api.post(`/api/conversations/${enc(username)}`, { videoId: video.id });
+        const { message, streak, celebration } = await api.post(`/api/conversations/${enc(username)}`, { videoId: video.id });
         p.el.remove();
         appendMsg(message);
         paintSeen();
         toBottom();
         loadList();
-        updateStreak(streak);
+        updateStreak(streak, celebration);
         if (info.url) URL.revokeObjectURL(info.url);
       } catch (err) {
         p.failed(err.status === 0 ? 'Connexion perdue' : err.message || 'Envoi impossible', attempt);
@@ -349,27 +407,45 @@ export async function messagesView(ctx) {
     attempt();
   }
   const name = other.displayName.split(' ')[0];
+  const openFlame = () => openSheet({ title: 'Votre flamme', body: flameSheet(data.streak, name) });
+  const hhmm = (ms) => new Date(ms).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+  // Un mot sous l'en-tête (un toucher ouvre « Votre flamme ») : flamme à rallumer, qui s'éteint ce
+  // soir, réponse éclair possible, vidéo reçue, journée boostée, prochain palier
   const hintFor = (st) => {
     if (blocked || !st) return null;
-    if (st.atRisk && !st.mine) return h('div', { class: 'dm-streak-hint' }, `⏳ Votre flamme 🔥 ${st.flames} s’éteint ce soir si personne n’écrit.`);
-    if (st.boosted) return h('div', { class: 'dm-streak-hint boost' }, '⚡ Flamme boostée : aujourd’hui compte double.');
-    if (st.videoThem && !st.videoMine) return h('div', { class: 'dm-streak-hint boost' }, `🎥 ${name} t’a envoyé une vidéo : réponds en vidéo pour booster votre flamme.`);
-    if (st.videoMine && !st.videoThem) return h('div', { class: 'dm-streak-hint soft' }, `🎥 Flamme boostée dès que ${name} te répond en vidéo.`);
-    if (st.flames >= 2) return h('div', { class: 'dm-streak-hint soft' }, '🎥 Envoyez-vous une vidéo aujourd’hui : la journée compte double.');
+    const line = (text, kind = '') => h('div', { class: `dm-streak-hint${kind ? ` ${kind}` : ''}`, role: 'button', tabindex: 0, onclick: openFlame, onkeydown: (e) => (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), openFlame()) }, text);
+    if (st.gone && !st.boosted) {
+      if (st.videoMine && !st.videoThem) return line(`🕯️ Ta vidéo est partie : la flamme se rallume dès que ${name} t’en envoie une.`, 'boost');
+      return line(`🕯️ Votre flamme ${st.gone.level.emoji} ${st.gone.flames} s’est éteinte hier. Rallumez-la avant minuit : une vidéo chacun.`, 'out');
+    }
+    if (st.atRisk && !st.mine) return line(`⏳ Votre flamme ${st.level.emoji} ${st.flames} s’éteint ce soir si personne n’écrit.`);
+    if (st.quickUntil && st.quickUntil > Date.now()) return line(`⚡ Réponse éclair : réponds en vidéo avant ${hhmm(st.quickUntil)}, c’est +1 🔥`, 'boost');
+    if (st.videoThem && !st.videoMine) return line(`🎥 ${name} t’a envoyé une vidéo : réponds en vidéo, la journée compte double.`, 'boost');
+    if (st.boosted) return line(`⚡ Flamme boostée : aujourd’hui compte double${st.quick ? ' · réponse éclair +1' : ''}.`, 'boost');
+    if (st.videoMine && !st.videoThem) return line(`🎥 Flamme boostée dès que ${name} te répond en vidéo.`, 'soft');
+    if (st.flames >= 2 && st.next) return line(`🎥 Une vidéo chacun aujourd’hui compte double · encore ${st.next.left} pour ${st.next.emoji} ${st.next.name}`, 'soft');
     return null;
   };
   const hintHost = h('div', { class: 'dm-hint-host' });
-  const paintHint = () => hintHost.replaceChildren(...[hintFor(data.streak)].filter(Boolean));
-  const updateStreak = (st) => {
+  let hintTimer = 0;
+  const paintHint = () => {
+    hintHost.replaceChildren(...[hintFor(data.streak)].filter(Boolean));
+    clearTimeout(hintTimer);
+    const until = data.streak?.quickUntil;
+    if (until && until > Date.now()) hintTimer = setTimeout(paintHint, until - Date.now() + 500); // fin de la réponse éclair
+  };
+  ctx.onCleanup(() => clearTimeout(hintTimer));
+  const updateStreak = (st, celebration = null) => {
     if (st === undefined) return;
     const was = data.streak;
     data.streak = st;
     paintWho();
     paintHint();
-    if (st?.boosted && !was?.boosted) toast(`⚡ Flamme boostée ! 🔥 ${st.flames}`);
+    if (celebration) showCelebration(celebration, name);
+    else if (st?.boosted && !was?.boosted && st.level) toast(`⚡ Flamme boostée ! ${st.level.emoji} ${st.flames}`);
   };
   const who = h('a', { href: `/@${enc(other.username)}`, class: 'dm-who' });
-  const paintWho = () => who.replaceChildren(avatar(other, 'sm', { presence: true }), h('span', null, h('b', null, other.displayName, other.verified ? verifiedMark() : null, streakChip(data.streak)), h('small', null, other.online ? 'En ligne' : `@${other.username}`)));
+  const paintWho = () => who.replaceChildren(avatar(other, 'sm', { presence: true }), h('span', null, h('b', null, other.displayName, other.verified ? verifiedMark() : null, streakChip(data.streak, { onOpen: openFlame })), h('small', null, other.online ? 'En ligne' : `@${other.username}`)));
   paintWho();
   const showTyping = () => {
     const atBottom = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 80;
@@ -378,8 +454,9 @@ export async function messagesView(ctx) {
     clearTimeout(typing._t);
     typing._t = setTimeout(() => (typing.hidden = true), isPolling() ? 6500 : 4000);
   };
-  // Flamme en danger, boostée, ou à booster en vidéo : un mot sous l'en-tête
+  // Flamme en danger, boostée, ou à booster en vidéo : un mot sous l'en-tête ; félicitations à l'ouverture
   paintHint();
+  if (data.celebration) setTimeout(() => showCelebration(data.celebration, name), 350);
   threadHost.append(
     h('header', { class: 'dm-head' }, h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Retour', onclick: () => navigate('/messages') }, icon('back')), who, optBtn),
     hintHost,
@@ -397,7 +474,7 @@ export async function messagesView(ctx) {
     if (d.messages.some((m) => m.senderId === other.id)) playNotifSound('soft');
     seenUpTo = d.seenUpTo;
     paintSeen();
-    updateStreak(d.streak); // nouveaux messages : la flamme a pu changer (vidéo reçue…)
+    updateStreak(d.streak, d.celebration); // nouveaux messages : la flamme a pu changer (vidéo reçue…)
     if (d.messages.length && atBottom) toBottom();
     if (d.messages.length) typing.hidden = true;
     else if (d.typing) showTyping();

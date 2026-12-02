@@ -21,6 +21,9 @@
   --muted: #625e6c; /* contraste AA (4,5:1) même sur les fonds gris clair */
   --streak: #a64600;
   --streak-risk: #c3104a;
+  --lvl-brasier: #c2280f;
+  --lvl-comete: #5b3cf0;
+  --lvl-diamant: #06719f;
   --line: #e3dfd6;
   --primary: #5b3cf0; /* texte violet lisible (AA) sur les fonds clairs */
   --primary-fill: #6a4cff;
@@ -69,6 +72,9 @@
     --muted: #938da4;
   --streak: #ff8a3d;
   --streak-risk: #ff4d7d;
+  --lvl-brasier: #ff6b47;
+  --lvl-comete: #a996ff;
+  --lvl-diamant: #5cc8ff;
     --line: #272433;
     --primary: #8c70ff;
     --primary-2: #9d85ff;
@@ -93,6 +99,9 @@
   --muted: #938da4;
   --streak: #ff8a3d;
   --streak-risk: #ff4d7d;
+  --lvl-brasier: #ff6b47;
+  --lvl-comete: #a996ff;
+  --lvl-diamant: #5cc8ff;
   --line: #272433;
   --primary: #8c70ff;
   --primary-2: #9d85ff;
@@ -8559,4 +8568,250 @@ body.has-player .main {
   background: var(--grad);
   color: #fff;
   font-weight: 700;
+}
+
+/* ── Flammes : paliers, fenêtre « Votre flamme », félicitations ───────────── */
+.streak.lvl-brasier {
+  color: var(--lvl-brasier);
+}
+.streak.lvl-comete {
+  color: var(--lvl-comete);
+}
+.streak.lvl-diamant {
+  color: var(--lvl-diamant);
+}
+.streak.lvl-legende {
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: linear-gradient(135deg, #ffe27a, #ffb83d);
+  color: #3a2600;
+}
+.streak.risk {
+  color: var(--streak-risk);
+}
+.streak.out {
+  color: var(--muted);
+}
+.streak.boost {
+  color: #fff;
+}
+.streak-btn {
+  cursor: pointer;
+}
+.dm-head .streak {
+  display: inline-block;
+}
+.dm-streak-hint {
+  cursor: pointer;
+}
+.dm-streak-hint.out {
+  background: var(--bg-2);
+}
+.flame-sheet {
+  display: grid;
+  gap: 16px;
+  padding-bottom: 8px;
+}
+.flame-hero {
+  display: grid;
+  justify-items: center;
+  gap: 2px;
+  text-align: center;
+}
+.flame-big {
+  font-size: 56px;
+  line-height: 1.1;
+}
+.flame-hero b {
+  font-size: 22px;
+  font-weight: 800;
+}
+.flame-hero.lvl-brasier b {
+  color: var(--lvl-brasier);
+}
+.flame-hero.lvl-comete b {
+  color: var(--lvl-comete);
+}
+.flame-hero.lvl-diamant b {
+  color: var(--lvl-diamant);
+}
+.flame-hero.lvl-flamme b {
+  color: var(--streak);
+}
+.flame-hero > span:last-child {
+  color: var(--muted);
+  font-size: 14px;
+}
+.flame-progress {
+  display: grid;
+  gap: 6px;
+  text-align: center;
+  color: var(--muted);
+  font-size: 13px;
+}
+.flame-track {
+  display: block;
+  height: 10px;
+  border-radius: 5px;
+  background: var(--bg-3);
+  overflow: hidden;
+}
+.flame-track i {
+  display: block;
+  height: 100%;
+  border-radius: 5px;
+  background: var(--grad);
+}
+.flame-block {
+  display: grid;
+  gap: 8px;
+}
+.flame-sub {
+  font-size: 12.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+.flame-today {
+  display: grid;
+  gap: 8px;
+}
+.flame-today li {
+  display: grid;
+  grid-template-columns: 24px 1fr auto;
+  align-items: center;
+  gap: 10px;
+  font-size: 14.5px;
+}
+.flame-today b {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.flame-check {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  border: 2px solid var(--line);
+  font-size: 13px;
+  font-weight: 800;
+}
+.flame-today li.ok .flame-check {
+  border-color: transparent;
+  background: var(--grad);
+  color: #fff;
+}
+.flame-today li.ok b {
+  color: var(--primary);
+}
+.flame-record {
+  text-align: center;
+  font-weight: 700;
+}
+.flame-rules {
+  display: grid;
+  gap: 6px;
+  padding-left: 18px;
+  list-style: disc;
+  font-size: 14px;
+  color: var(--fg-2);
+}
+.flame-levels {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 6px;
+}
+.flame-levels span {
+  display: grid;
+  justify-items: center;
+  gap: 1px;
+  padding: 8px 2px;
+  border-radius: 14px;
+  background: var(--bg-2);
+  font-size: 12px;
+  text-align: center;
+}
+.flame-levels i {
+  font-style: normal;
+  font-size: 22px;
+}
+.flame-levels small {
+  color: var(--muted);
+}
+.flame-levels span.on {
+  background: var(--grad-soft);
+  outline: 2px solid var(--primary-fill);
+}
+.flame-party {
+  position: fixed;
+  left: 50%;
+  top: calc(var(--safe-t, 0px) + 22%);
+  z-index: 200;
+  display: grid;
+  justify-items: center;
+  gap: 2px;
+  width: min(300px, calc(100vw - 48px));
+  padding: 18px 20px 16px;
+  border-radius: 24px;
+  border: 2px solid var(--line);
+  background: var(--card);
+  color: var(--fg);
+  text-align: center;
+  transform: translateX(-50%);
+  animation: flame-in 0.45s cubic-bezier(0.2, 1.4, 0.4, 1) both;
+  cursor: pointer;
+}
+.flame-party.out {
+  animation: flame-out 0.3s ease forwards;
+}
+.flame-party-emoji {
+  font-size: 64px;
+  line-height: 1.1;
+  animation: flame-bounce 0.9s ease 0.2s both;
+}
+.flame-party b {
+  font-size: 19px;
+  font-weight: 800;
+}
+.flame-party small {
+  color: var(--muted);
+  font-size: 13.5px;
+}
+.flame-party.lvl-legende {
+  border-color: #ffb83d;
+}
+@keyframes flame-in {
+  from {
+    opacity: 0;
+    transform: translateX(-50%) scale(0.7);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(-50%) scale(1);
+  }
+}
+@keyframes flame-out {
+  to {
+    opacity: 0;
+    transform: translateX(-50%) scale(0.9);
+  }
+}
+@keyframes flame-bounce {
+  0% {
+    transform: scale(0.4) rotate(-12deg);
+  }
+  55% {
+    transform: scale(1.25) rotate(6deg);
+  }
+  100% {
+    transform: scale(1) rotate(0);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .flame-party,
+  .flame-party-emoji {
+    animation: none;
+  }
 }

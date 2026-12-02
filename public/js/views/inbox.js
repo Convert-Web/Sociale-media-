@@ -169,19 +169,53 @@ function preview(c) {
   return `${last.fromMe ? (last.seen ? 'Vu · ' : 'Toi : ') : ''}${last.body}`;
 }
 
-// Flamme (🔥 jours d'affilée à s'écrire, les jours de vidéos échangées comptent double) ;
-// pastille en dégradé : flamme boostée aujourd'hui ; ⏳ : elle s'éteint ce soir si personne n'écrit
-export function streakChip(st) {
-  const n = st?.flames ?? st?.days ?? 0;
-  if (n < 2) return null;
-  const days = st.days || n;
-  const boosts = st.boosts ? `, dont ${st.boosts} boosté${st.boosts > 1 ? 's' : ''} en vidéo` : '';
-  const title = st.atRisk
-    ? `Flamme de ${n} : écrivez-vous aujourd’hui pour la garder`
-    : st.boosted
-      ? `Flamme boostée : vous vous êtes envoyé des vidéos aujourd’hui, la journée compte double`
-      : `Flamme de ${n} (${days} jour${days > 1 ? 's' : ''} d’affilée${boosts})`;
-  return h('span', { class: `streak${st.atRisk ? ' risk' : ''}${st.boosted ? ' boost' : ''}`, title }, `🔥 ${n}${st.capped ? '+' : ''}`, st.atRisk ? ' ⏳' : null);
+// Flammes : paliers (même liste que src/flames.js)
+export const FLAME_LEVELS = [
+  { key: 'flamme', emoji: '🔥', name: 'Flamme', min: 2 },
+  { key: 'brasier', emoji: '💥', name: 'Brasier', min: 10 },
+  { key: 'comete', emoji: '☄️', name: 'Comète', min: 30 },
+  { key: 'diamant', emoji: '💎', name: 'Diamant', min: 60 },
+  { key: 'legende', emoji: '👑', name: 'Légende', min: 100 },
+];
+export const flameLevel = (n) => [...FLAME_LEVELS].reverse().find((l) => n >= l.min) || null;
+export const flamesLabel = (n) => `${n} flamme${n > 1 ? 's' : ''}`;
+
+// Pastille de flamme : emoji du palier et nombre de flammes ; en dégradé le jour où elle est
+// boostée (vidéos), ⏳ si elle s'éteint ce soir, 🕯️ éteinte mais encore rallumable aujourd'hui
+export function streakChip(st, { onOpen = null } = {}) {
+  if (!st) return null;
+  let label;
+  let cls;
+  let title;
+  if (st.flames >= 2 && st.level) {
+    label = `${st.level.emoji} ${st.flames}${st.capped ? '+' : ''}`;
+    cls = `streak lvl-${st.level.key}${st.boosted ? ' boost' : ''}${st.atRisk ? ' risk' : ''}`;
+    title = st.atRisk
+      ? `${st.level.name} · ${flamesLabel(st.flames)} : écrivez-vous aujourd’hui pour la garder`
+      : st.boosted
+        ? `${st.level.name} · ${flamesLabel(st.flames)} : flamme boostée, aujourd’hui compte double`
+        : `${st.level.name} · ${flamesLabel(st.flames)}`;
+  } else if (st.gone) {
+    label = `🕯️ ${st.gone.flames}`;
+    cls = 'streak out';
+    title = 'Flamme éteinte : rallumez-la aujourd’hui en vous envoyant chacun une vidéo';
+  } else {
+    return null;
+  }
+  const chip = h('span', { class: cls, title }, label, st.atRisk ? ' ⏳' : null);
+  if (onOpen) {
+    chip.classList.add('streak-btn');
+    Object.assign(chip, { role: 'button', tabIndex: 0 });
+    chip.setAttribute('aria-label', `${title}. Voir la flamme`);
+    const open = (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      onOpen();
+    };
+    chip.addEventListener('click', open);
+    chip.addEventListener('keydown', (e) => (e.key === 'Enter' || e.key === ' ') && open(e));
+  }
+  return chip;
 }
 
 export function convRow(c, active = false) {

@@ -3,7 +3,7 @@
 // jamais gardée par le réseau), signalement ; flamme boostée quand on s'envoie des vidéos.
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
-const { startServer, signup, fakeMp4 } = require('./helpers');
+const { startServer, signup, fakeMp4, parisAt } = require('./helpers');
 const V = require('../src/videos');
 
 let srv;
@@ -99,7 +99,7 @@ test('vidéo en message : envoi, lecture réservée aux deux personnes, aperçu,
   assert.equal((await get(`/media/dm/${id}.mp4`, sam, { range: 'bytes=0-99' })).status, 404);
 });
 
-test('flamme boostée : un jour où l’on s’envoie des vidéos compte double', async () => {
+test('flamme boostée : un jour où l’on s’envoie des vidéos compte double, plus vite encore en réponse éclair', async () => {
   const a = await signup(base, 'boost_a', { displayName: 'Alex' });
   const b = await signup(base, 'boost_b', { displayName: 'Bea' });
   await friends(a, b);
@@ -107,17 +107,16 @@ test('flamme boostée : un jour où l’on s’envoie des vidéos compte double'
   const id = async (u) => (await db.get('SELECT id FROM users WHERE username = ?', u)).id;
   const ida = await id('boost_a');
   const idb = await id('boost_b');
-  const day = 86400e3;
   const put = (from, to, t, video = null) => db.run('INSERT INTO messages (sender_id, recipient_id, body, video_id, created_at) VALUES (?, ?, ?, ?, ?)', from, to, video ? '' : 'coucou', video, t);
-  // Avant-hier : messages écrits ; hier : vidéos dans les deux sens (jour boosté)
-  await put(ida, idb, Date.now() - 2 * day);
-  await put(idb, ida, Date.now() - 2 * day);
-  await put(ida, idb, Date.now() - day, 'f'.repeat(32));
-  await put(idb, ida, Date.now() - day, 'e'.repeat(32));
+  // Avant-hier : messages écrits ; hier : vidéos dans les deux sens, à 3 h d'écart (jour boosté)
+  await put(ida, idb, parisAt(2, 12));
+  await put(idb, ida, parisAt(2, 13));
+  await put(ida, idb, parisAt(1, 12), 'f'.repeat(32));
+  await put(idb, ida, parisAt(1, 15), 'e'.repeat(32));
   let st = (await a.get('/api/conversations/boost_b')).data.streak;
   assert.equal(st.days, 2);
   assert.equal(st.boosts, 1);
-  assert.equal(st.flames, 3); // 2 jours, dont 1 boosté
+  assert.equal(st.flames, 3); // 1 + 2 (jour boosté)
   assert.equal(st.atRisk, true);
   // Aujourd'hui : Alex envoie une vidéo ; Bea voit qu'il faut répondre en vidéo
   const v1 = await upload(a, { poster: false });
@@ -128,23 +127,25 @@ test('flamme boostée : un jour où l’on s’envoie des vidéos compte double'
   const seen = (await b.get('/api/conversations/boost_a')).data.streak;
   assert.equal(seen.videoThem, true);
   assert.equal(seen.videoMine, false);
-  // Bea répond en vidéo : aujourd'hui est boosté, 3 jours dont 2 boostés = 5 flammes
+  // Bea répond en vidéo dans l'heure (réponse éclair) : aujourd'hui vaut 3, soit 1 + 2 + 3 = 6 flammes
+  assert.ok(seen.quickUntil > Date.now());
   const v2 = await upload(b, { poster: false });
   st = (await b.post('/api/conversations/boost_a', { videoId: v2.id })).data.streak;
   assert.equal(st.boosted, true);
+  assert.equal(st.quick, true);
   assert.equal(st.days, 3);
-  assert.equal(st.flames, 5);
+  assert.equal(st.flames, 6);
   assert.equal(st.atRisk, false);
   const listA = await a.get('/api/conversations');
-  assert.equal(listA.data.conversations.find((c) => c.user.username === 'boost_b').streak.flames, 5);
-  // Un seul jour, mais en vidéo des deux côtés : la flamme s'allume tout de suite (2)
+  assert.equal(listA.data.conversations.find((c) => c.user.username === 'boost_b').streak.flames, 6);
+  // Un seul jour, mais en vidéo des deux côtés (et dans l'heure) : la flamme s'allume tout de suite
   const c = await signup(base, 'boost_c');
   const d = await signup(base, 'boost_d');
   await friends(c, d);
   await c.post('/api/conversations/boost_d', { videoId: (await upload(c, { poster: false })).id });
   const one = (await d.post('/api/conversations/boost_c', { videoId: (await upload(d, { poster: false })).id })).data.streak;
   assert.equal(one.days, 1);
-  assert.equal(one.flames, 2);
+  assert.equal(one.flames, 3);
   assert.equal(one.boosted, true);
   // Texte seul, un jour : pas encore de flamme
   const e = await signup(base, 'boost_e');

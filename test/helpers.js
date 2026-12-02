@@ -124,4 +124,12 @@ async function publishVideo(base, c, body = 'Ma vidéo #test', extra = {}) {
   return post.data.post;
 }
 
-module.exports = { startServer, client, signup, publishVideo, uploadVideo, fakeMp4 };
+// Instant à une heure donnée (heure de Paris), il y a `daysAgo` jours : les journées des flammes
+// sont celles de Paris, quelle que soit l'heure à laquelle les tests tournent
+function parisAt(daysAgo, hour, minute = 0, now = Date.now()) {
+  const parts = Object.fromEntries(new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Paris', hourCycle: 'h23', hour: '2-digit', minute: '2-digit', second: '2-digit' }).formatToParts(now).map((x) => [x.type, x.value]));
+  const midnight = now - (Number(parts.hour) * 3600 + Number(parts.minute) * 60 + Number(parts.second)) * 1000 - (now % 1000);
+  return midnight - daysAgo * 86400e3 + hour * 3600e3 + minute * 60e3;
+}
+
+module.exports = { startServer, client, signup, publishVideo, uploadVideo, fakeMp4, parisAt };
