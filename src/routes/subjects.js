@@ -145,7 +145,13 @@ module.exports = function subjectRoutes(ctx) {
   r.get('/cron/subject', async (req, res) => {
     if (config.cronSecret && req.get('authorization') !== `Bearer ${config.cronSecret}`) fail(401, 'Accès refusé.');
     res.setHeader('Cache-Control', 'no-store');
-    res.json(await S.tick(ctx));
+    const out = await S.tick(ctx);
+    // Rappel du soir des flammes : elles s'éteignent à minuit, ou peuvent encore être rallumées
+    out.flames = await require('../flames').reminders(ctx).catch((err) => {
+      console.warn('[flammes] rappels impossibles :', err.message);
+      return 0;
+    });
+    res.json(out);
   });
 
   return r;

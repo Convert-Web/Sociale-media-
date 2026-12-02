@@ -9,6 +9,7 @@ const { moderate, autoReport } = require('../contentFilter');
 const { sendPush } = require('../push');
 const { attachVideo } = require('./videos');
 const V = require('../videos');
+const { celebrate } = require('../flames');
 
 const HIDDEN = 'Message masqué : contenu potentiellement offensant';
 
@@ -188,6 +189,11 @@ module.exports = function messageRoutes(ctx) {
                   EXISTS(SELECT 1 FROM follows WHERE follower_id = ? AND followee_id = ?) AS followed_by`,
           other.id, me, other.id, other.id, me,
         );
+    // Flamme (🔥) : à l'ouverture de la conversation, et quand de nouveaux messages arrivent ;
+    // félicitations (palier, flamme rallumée) une seule fois chacune
+    const wantFlame = !before && !(after && !rows.length);
+    const streak = wantFlame ? (await streaksFor(ctx, me, [other.id])).get(other.id) || null : undefined;
+    const celebration = streak ? await celebrate(ctx, me, other.id, streak) : null;
     const blockedByMe = Boolean(await db.get('SELECT 1 FROM blocks WHERE blocker_id = ? AND blocked_id = ?', me, other.id));
     const blockedMe = Boolean(await db.get('SELECT 1 FROM blocks WHERE blocker_id = ? AND blocked_id = ?', other.id, me));
     const online = !blockedMe && (await onlineSet(ctx, [other.id])).has(other.id);
@@ -203,8 +209,8 @@ module.exports = function messageRoutes(ctx) {
       // Sans connexion permanente, « écrit… » arrive avec la relecture régulière
       typing: !blockedByMe && !blockedMe && (await isTyping(ctx, other.id, me)),
       blocked: blockedByMe || blockedMe,
-      // Flamme (🔥) : à l'ouverture de la conversation, et quand de nouveaux messages arrivent
-      streak: before || (after && !rows.length) ? undefined : (await streaksFor(ctx, me, [other.id])).get(other.id) || null,
+      streak,
+      celebration,
       blockedByMe,
       blockedMe,
       refused: await canMessage(req.user, other),
@@ -228,9 +234,10 @@ module.exports = function messageRoutes(ctx) {
     }
     if (!body && !postId && !videoId) fail(400, 'Écris un message.');
     const message = await send(req, other, body, postId, videoId);
-    // Flamme à jour (une vidéo peut la booster) : affichée aussitôt dans la conversation
+    // Flamme à jour (une vidéo peut la booster ou la rallumer) : affichée aussitôt, avec les félicitations
     const streak = (await streaksFor(ctx, req.user.id, [other.id])).get(other.id) || null;
-    res.status(201).json({ message, streak });
+    const celebration = streak ? await celebrate(ctx, req.user.id, other.id, streak) : null;
+    res.status(201).json({ message, streak, celebration });
   });
 
   r.post('/conversations/:username/read', async (req, res) => {

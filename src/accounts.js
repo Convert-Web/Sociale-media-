@@ -113,6 +113,7 @@ async function deleteUser(ctx, userId) {
     await t.run('DELETE FROM notifications WHERE user_id = ? OR actor_id = ?', userId, userId);
     await t.run('DELETE FROM follows WHERE follower_id = ? OR followee_id = ?', userId, userId);
     await t.run('DELETE FROM messages WHERE sender_id = ? OR recipient_id = ?', userId, userId);
+    await t.run('DELETE FROM flames WHERE user_id = ? OR other_id = ?', userId, userId);
     await t.run('DELETE FROM sessions WHERE user_id = ?', userId);
     await t.run('DELETE FROM password_resets WHERE user_id = ?', userId);
     await t.run('UPDATE payments SET user_id = NULL WHERE user_id = ?', userId);
