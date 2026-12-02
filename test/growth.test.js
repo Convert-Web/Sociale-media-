@@ -66,7 +66,8 @@ test('séries : jours d’affilée à s’écrire, en danger tant que l’un n�
   await put('a', 'b', at(0));
   const listA = await a.get('/api/conversations');
   const convA = listA.data.conversations.find((c) => c.user.username === 'serie_b');
-  assert.deepEqual(convA.streak, { days: 2, atRisk: true, mine: true });
+  const pick = (st) => st && { days: st.days, flames: st.flames, atRisk: st.atRisk, mine: st.mine, boosted: st.boosted };
+  assert.deepEqual(pick(convA.streak), { days: 2, flames: 2, atRisk: true, mine: true, boosted: false });
   const threadB = await b.get('/api/conversations/serie_a');
   assert.equal(threadB.data.streak.days, 2);
   assert.equal(threadB.data.streak.atRisk, true);
@@ -74,7 +75,7 @@ test('séries : jours d’affilée à s’écrire, en danger tant que l’un n�
   // B répond aujourd'hui : 3 jours, plus en danger
   await b.post('/api/conversations/serie_a', { body: 'Coucou toi !' });
   const again = await a.get('/api/conversations');
-  assert.deepEqual(again.data.conversations.find((c) => c.user.username === 'serie_b').streak, { days: 3, atRisk: false, mine: true });
+  assert.deepEqual(pick(again.data.conversations.find((c) => c.user.username === 'serie_b').streak), { days: 3, flames: 3, atRisk: false, mine: true, boosted: false });
   // Un seul jour : pas encore de série
   const c = await signup(base, 'serie_c');
   await c.post('/api/users/serie_a/follow');

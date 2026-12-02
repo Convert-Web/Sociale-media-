@@ -1,5 +1,6 @@
 // Messagerie : conversations et discussion en temps réel (« Vu », « écrit… »), vidéos partagées,
-// émojis, signalement d'un message, blocage.
+// vidéos filmées ou choisies sur le téléphone (en qualité d'origine), émojis, signalement d'un
+// message, blocage. Flamme 🔥 : les jours où l'on s'envoie des vidéos comptent double.
 import { api, enc } from '../api.js';
 import { store, isPolling, fastPoll } from '../store.js';
 import { navigate } from '../router.js';
@@ -10,6 +11,8 @@ import { reportDialog } from '../components/report.js';
 import { openSheet, closeSheet } from '../components/sheet.js';
 import { convRow, streakChip } from './inbox.js';
 import { playNotifSound } from '../notify.js';
+import { readVideoInfo, uploadVideo, isVideoFile, noSave, clockLabel } from '../components/video.js';
+import { holdUpload } from '../components/uploads.js';
 
 // Choisir un compte (nouveau message)
 export function pickUser(title, onPick) {
@@ -46,10 +49,35 @@ export function pickUser(title, onPick) {
   const m = modal(title, h('div', { class: 'modal-body form-stack' }, input, list));
 }
 
+// Vidéo envoyée en message : aperçu, puis lecture au toucher (son compris), commandes du téléphone
+function videoBubble(v) {
+  if (!v || v.unavailable) return h('div', { class: 'dm-post gone' }, icon('eyeOff', 'icon-sm'), 'Vidéo indisponible');
+  const ratio = v.width && v.height ? Math.min(16 / 9, Math.max(9 / 16, v.width / v.height)) : 9 / 16;
+  const el = noSave(h('video', { class: 'dm-video-el', poster: v.poster || undefined, preload: 'none', playsinline: true, 'webkit-playsinline': '' }));
+  el.playsInline = true;
+  const play = h('span', { class: 'dm-video-play', 'aria-hidden': 'true' }, h('span', null, icon('play')));
+  const dur = v.duration ? h('span', { class: 'dm-video-dur' }, clockLabel(v.duration)) : null;
+  const box = h('div', { class: 'dm-video', style: { aspectRatio: String(ratio) }, role: 'button', tabindex: 0, 'aria-label': 'Lire la vidéo' }, el, play, dur);
+  const start = () => {
+    box.removeEventListener('click', start);
+    box.removeAttribute('role');
+    box.removeAttribute('tabindex');
+    play.remove();
+    dur?.remove();
+    el.src = v.url;
+    el.controls = true;
+    el.play().catch(() => {});
+  };
+  box.addEventListener('click', start);
+  box.addEventListener('keydown', (e) => (e.key === 'Enter' || e.key === ' ') && box.getAttribute('role') && (e.preventDefault(), start()));
+  return box;
+}
+
 function bubble(m, meId, other) {
   const mine = m.senderId === meId;
   const parts = [];
-  if (m.post || !m.body) {
+  if (m.video) parts.push(videoBubble(m.video));
+  if (!m.video && (m.post || !m.body)) {
     parts.push(
       !m.post || m.post.unavailable
         ? h('div', { class: 'dm-post gone' }, icon('eyeOff', 'icon-sm'), 'Publication indisponible')
@@ -185,6 +213,14 @@ export async function messagesView(ctx) {
   const send = h('button', { type: 'submit', class: 'dm-send', 'aria-label': 'Envoyer', disabled: true, onpointerdown: (e) => e.preventDefault() }, icon('send'));
   const emojis = h('div', { class: 'dm-emojis', hidden: true }, ['😂', '😍', '🔥', '👍', '🙏', '😮', '😢', '🥳', '❤️', '👀', '💯', '✨'].map((e) => h('button', { type: 'button', onclick: () => { input.value += e; input.dispatchEvent(new Event('input')); input.focus(); } }, e)));
   const emojiBtn = h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Émojis', onclick: () => emojis.toggleAttribute('hidden') }, icon('smile'));
+  // Vidéo : filmer ou choisir dans la galerie (le téléphone propose les deux), envoyée telle quelle
+  const fileInput = h('input', { type: 'file', accept: 'video/*', hidden: true });
+  const videoBtn = h('button', { type: 'button', class: 'icon-btn dm-video-btn', 'aria-label': 'Envoyer une vidéo', title: 'Envoyer une vidéo', onclick: () => fileInput.click() }, icon('camera'));
+  fileInput.addEventListener('change', () => {
+    const file = fileInput.files?.[0];
+    fileInput.value = '';
+    if (file) sendVideo(file);
+  });
   let typingSent = 0;
   input.addEventListener('input', () => {
     send.disabled = !input.value.trim();
@@ -207,7 +243,8 @@ export async function messagesView(ctx) {
       if (!body) return;
       send.disabled = true;
       try {
-        const { message } = await api.post(`/api/conversations/${enc(username)}`, { body });
+        const { message, streak } = await api.post(`/api/conversations/${enc(username)}`, { body });
+        updateStreak(streak);
         input.value = '';
         input.dispatchEvent(new Event('input'));
         emojis.hidden = true;
@@ -221,7 +258,7 @@ export async function messagesView(ctx) {
       }
       input.focus();
     },
-  }, emojiBtn, input, send);
+  }, videoBtn, emojiBtn, input, send, fileInput);
 
   const blockedByMe = data.blockedByMe ?? data.blocked;
   const blocked = data.blocked || data.refused;
@@ -244,6 +281,93 @@ export async function messagesView(ctx) {
       }, true),
     ) });
   });
+  // Bulle d'une vidéo en cours d'envoi : aperçu, pourcentage, reprise en cas d'échec
+  const pendingBubble = () => {
+    const img = h('img', { alt: '', hidden: true });
+    const label = h('b', null, 'Préparation…');
+    const bar = h('i', { class: 'dm-up-bar' });
+    const retry = h('button', { type: 'button', class: 'dm-up-retry', hidden: true }, 'Réessayer');
+    const box = h('div', { class: 'dm-video dm-up', style: { aspectRatio: String(9 / 16) } }, img, h('span', { class: 'dm-up-state' }, label), h('span', { class: 'dm-up-track' }, bar), retry);
+    const el = h('div', { class: 'dm-msg mine dm-pending' }, h('div', { class: 'dm-stack' }, box));
+    return {
+      el,
+      poster(url, ratio) {
+        if (url) {
+          img.src = url;
+          img.hidden = false;
+        }
+        if (ratio) box.style.aspectRatio = String(Math.min(16 / 9, Math.max(9 / 16, ratio)));
+      },
+      state(text, p = null) {
+        box.classList.remove('failed');
+        retry.hidden = true;
+        label.textContent = text;
+        if (p !== null) bar.style.transform = `scaleX(${Math.max(0.02, Math.min(1, p))})`;
+      },
+      failed(text, onRetry) {
+        box.classList.add('failed');
+        label.textContent = text;
+        retry.hidden = false;
+        retry.onclick = (e) => {
+          e.stopPropagation();
+          onRetry();
+        };
+      },
+    };
+  };
+  function sendVideo(file) {
+    if (!isVideoFile(file)) return toast('Choisis une vidéo.', 'error');
+    const p = pendingBubble();
+    msgs.append(p.el);
+    toBottom();
+    const memo = {};
+    let info = null;
+    const attempt = async () => {
+      const release = holdUpload(); // pas de mise à jour de l'application pendant l'envoi
+      try {
+        p.state('Préparation…', 0);
+        if (!info) {
+          info = await readVideoInfo(file);
+          p.poster(info.poster ? URL.createObjectURL(info.poster) : null, info.width && info.height ? info.width / info.height : null);
+        }
+        const video = await uploadVideo(file, info, (step, f) => p.state(step === 'prepare' ? 'Préparation…' : `Envoi ${Math.min(99, Math.round((f || 0) * 100))} %`, step === 'prepare' ? 0 : f), memo);
+        p.state('Envoi…', 1);
+        const { message, streak } = await api.post(`/api/conversations/${enc(username)}`, { videoId: video.id });
+        p.el.remove();
+        appendMsg(message);
+        paintSeen();
+        toBottom();
+        loadList();
+        updateStreak(streak);
+        if (info.url) URL.revokeObjectURL(info.url);
+      } catch (err) {
+        p.failed(err.status === 0 ? 'Connexion perdue' : err.message || 'Envoi impossible', attempt);
+      } finally {
+        release();
+      }
+    };
+    attempt();
+  }
+  const name = other.displayName.split(' ')[0];
+  const hintFor = (st) => {
+    if (blocked || !st) return null;
+    if (st.atRisk && !st.mine) return h('div', { class: 'dm-streak-hint' }, `⏳ Votre flamme 🔥 ${st.flames} s’éteint ce soir si personne n’écrit.`);
+    if (st.boosted) return h('div', { class: 'dm-streak-hint boost' }, '⚡ Flamme boostée : aujourd’hui compte double.');
+    if (st.videoThem && !st.videoMine) return h('div', { class: 'dm-streak-hint boost' }, `🎥 ${name} t’a envoyé une vidéo : réponds en vidéo pour booster votre flamme.`);
+    if (st.videoMine && !st.videoThem) return h('div', { class: 'dm-streak-hint soft' }, `🎥 Flamme boostée dès que ${name} te répond en vidéo.`);
+    if (st.flames >= 2) return h('div', { class: 'dm-streak-hint soft' }, '🎥 Envoyez-vous une vidéo aujourd’hui : la journée compte double.');
+    return null;
+  };
+  const hintHost = h('div', { class: 'dm-hint-host' });
+  const paintHint = () => hintHost.replaceChildren(...[hintFor(data.streak)].filter(Boolean));
+  const updateStreak = (st) => {
+    if (st === undefined) return;
+    const was = data.streak;
+    data.streak = st;
+    paintWho();
+    paintHint();
+    if (st?.boosted && !was?.boosted) toast(`⚡ Flamme boostée ! 🔥 ${st.flames}`);
+  };
   const who = h('a', { href: `/@${enc(other.username)}`, class: 'dm-who' });
   const paintWho = () => who.replaceChildren(avatar(other, 'sm', { presence: true }), h('span', null, h('b', null, other.displayName, other.verified ? verifiedMark() : null, streakChip(data.streak)), h('small', null, other.online ? 'En ligne' : `@${other.username}`)));
   paintWho();
@@ -254,12 +378,11 @@ export async function messagesView(ctx) {
     clearTimeout(typing._t);
     typing._t = setTimeout(() => (typing.hidden = true), isPolling() ? 6500 : 4000);
   };
-  // Série en danger (personne n'a encore écrit de son côté aujourd'hui) : un mot pour la garder
-  const st = data.streak;
-  const streakHint = st?.atRisk && !st.mine && !blocked ? h('div', { class: 'dm-streak-hint' }, `⏳ Votre série de ${st.days} jours s’arrête ce soir si personne n’écrit.`) : null;
+  // Flamme en danger, boostée, ou à booster en vidéo : un mot sous l'en-tête
+  paintHint();
   threadHost.append(
     h('header', { class: 'dm-head' }, h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Retour', onclick: () => navigate('/messages') }, icon('back')), who, optBtn),
-    streakHint,
+    hintHost,
     scroller,
     blocked ? h('p', { class: 'dm-blocked' }, blockedByMe ? 'Tu as bloqué ce compte. Débloque-le (menu ⋯) pour vous écrire.' : data.blocked ? 'Tu ne peux pas répondre à cette conversation.' : data.refused) : h('div', { class: 'dm-compose' }, emojis, form),
   );
@@ -274,6 +397,7 @@ export async function messagesView(ctx) {
     if (d.messages.some((m) => m.senderId === other.id)) playNotifSound('soft');
     seenUpTo = d.seenUpTo;
     paintSeen();
+    updateStreak(d.streak); // nouveaux messages : la flamme a pu changer (vidéo reçue…)
     if (d.messages.length && atBottom) toBottom();
     if (d.messages.length) typing.hidden = true;
     else if (d.typing) showTyping();
