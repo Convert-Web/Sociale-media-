@@ -83,7 +83,7 @@ async function reports() {
     const box = h('div', { class: 'report', dataset: { target: `${r.type}:${t?.id ?? r.id}` } },
       h('div', { class: 'report-head' }, h('b', null, (r.reasons?.length ? r.reasons : [r.reason]).join(' · ')), h('small', null, `${who} · ${timeAgo(r.createdAt)}${r.total > 1 ? ` · ${r.total} signalements` : ''}`)),
       r.details ? h('p', { class: 'muted' }, r.details) : null,
-      t ? h('div', { class: 'report-target' }, t.image ? h('img', { src: t.image, alt: '' }) : null, h('div', null, h('b', null, title), t.text ? h('p', null, t.text.slice(0, 300)) : null, t.link ? h('a', { href: t.link }, 'Ouvrir') : null)) : h('p', { class: 'muted' }, 'Contenu déjà supprimé.'),
+      t ? h('div', { class: 'report-target' }, t.image ? h('img', { src: t.image, alt: '' }) : null, h('div', null, h('b', null, title), t.text ? h('p', null, t.text.slice(0, 300)) : null, t.link ? h('a', t.link.startsWith('/media/') ? { href: t.link, target: '_blank', rel: 'noopener' } : { href: t.link }, t.link.startsWith('/media/') ? 'Voir la vidéo' : 'Ouvrir') : null)) : h('p', { class: 'muted' }, 'Contenu déjà supprimé.'),
       h('div', { class: 'row-end' },
         h('button', { type: 'button', class: 'btn btn-ghost btn-sm', onclick: () => resolve('dismiss') }, 'Classer'),
         t ? h('button', { type: 'button', class: 'btn btn-danger btn-sm', onclick: () => resolve('remove') }, r.type === 'user' ? 'Suspendre le compte' : r.type === 'live' ? 'Arrêter le LIVE' : 'Supprimer') : null),

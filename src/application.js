@@ -11,7 +11,7 @@ const { createMailer } = require('./mailer');
 const { loadUser, csrfGuard } = require('./auth');
 const { webhookHandler } = require('./routes/wallet');
 const { mediaHandler } = require('./uploads');
-const { videoHandler } = require('./videos');
+const { videoHandler, dmVideoHandler } = require('./videos');
 
 const ROOT = path.join(__dirname, '..');
 const PUBLIC_DIR = path.join(ROOT, 'public');
@@ -124,6 +124,8 @@ async function createApp(config, overrides = {}) {
 
   // Photos et vidéos envoyées (stockées dans la base)
   app.use('/media/v', videoHandler(ctx));
+  // Vidéos des messages privés : le compte connecté est lu ici aussi (accès réservé)
+  app.use('/media/dm', loadUser(ctx), dmVideoHandler(ctx));
   app.use('/media', mediaHandler(ctx));
   app.use(express.static(PUBLIC_DIR, { maxAge: config.isProd ? '1h' : 0, index: false }));
 

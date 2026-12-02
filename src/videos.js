@@ -34,14 +34,15 @@ async function storageUsed(ctx) {
   return bytes;
 }
 
-// Ménage : envois abandonnés (6 h) et vidéos jamais publiées (24 h)
+// Ménage : envois abandonnés (6 h) et vidéos jamais publiées ni envoyées en message (24 h)
 async function cleanup(ctx) {
   const now = Date.now();
   const stale = await ctx.db.all(
     `SELECT id, poster FROM videos
      WHERE (complete = 0 AND created_at < ?)
         OR (complete = 1 AND created_at < ? AND id NOT IN (SELECT video_id FROM posts WHERE video_id IS NOT NULL)
-            AND id NOT IN (SELECT video_id FROM stories WHERE video_id IS NOT NULL))
+            AND id NOT IN (SELECT video_id FROM stories WHERE video_id IS NOT NULL)
+            AND id NOT IN (SELECT video_id FROM messages WHERE video_id IS NOT NULL))
      LIMIT 50`,
     now - 6 * 3600 * 1000, now - 24 * 3600 * 1000,
   );
@@ -91,7 +92,56 @@ async function purgeExpired(ctx, { force = false } = {}) {
 // Fin de vie d'une vidéo publiée (null : gardée)
 const expiresAt = (ctx, createdAt) => (ttlMs(ctx) ? createdAt + ttlMs(ctx) : null);
 
-// Diffusion par plages d'octets (lecture, avance rapide)
+// Plages d'octets d'une vidéo terminée (lecture, avance rapide) : une réponse ne dépasse jamais
+// 3 Mo, le lecteur demande la suite de lui-même
+async function sendRange(ctx, cache, req, res, id, size) {
+  let start = 0;
+  let end = size - 1;
+  const range = /^bytes=(\d*)-(\d*)$/.exec(req.get('range') || '');
+  if (range) {
+    if (range[1] === '' && range[2] !== '') {
+      start = Math.max(0, size - Number(range[2])); // « bytes=-500 » : les 500 derniers octets
+    } else {
+      start = Number(range[1] || 0);
+      if (range[2] !== '') end = Math.min(end, Number(range[2]));
+    }
+    if (start >= size || start > end) {
+      res.setHeader('Content-Range', `bytes */${size}`);
+      return res.status(416).end();
+    }
+  }
+  end = Math.min(end, start + RESPONSE_CAP - 1);
+  const first = Math.floor(start / CHUNK);
+  const last = Math.floor(end / CHUNK);
+  const parts = [];
+  const missing = [];
+  for (let i = first; i <= last; i++) {
+    const hit = cache?.get(`${id}:${i}`);
+    parts[i - first] = hit ? hit.data : null;
+    if (!hit) missing.push(i);
+  }
+  if (missing.length) {
+    const rows = await ctx.db.all(
+      `SELECT idx, data FROM video_chunks WHERE video_id = ? AND idx IN (${missing.map(() => '?').join(',')})`,
+      id, ...missing,
+    );
+    for (const r of rows) {
+      const data = Buffer.from(r.data);
+      parts[r.idx - first] = data;
+      cache?.set(`${id}:${r.idx}`, { data });
+    }
+  }
+  if (parts.some((p) => !p)) return res.status(500).end();
+  const buf = Buffer.concat(parts).subarray(start - first * CHUNK, end - first * CHUNK + 1);
+  const partial = Boolean(range) || end < size - 1;
+  res.status(partial ? 206 : 200);
+  if (partial) res.setHeader('Content-Range', `bytes ${start}-${end}/${size}`);
+  res.setHeader('Content-Length', buf.length);
+  res.end(req.method === 'HEAD' ? undefined : buf);
+}
+
+// Vidéos publiques (publications, stories). Une vidéo envoyée en message privé n'est jamais servie
+// ici : elle passe par /media/dm, réservé aux deux personnes de la conversation.
 function videoHandler(ctx) {
   // Morceaux les plus regardés gardés en mémoire : démarrage plus rapide des vidéos
   const { MediaCache } = require('./uploads');
@@ -100,12 +150,13 @@ function videoHandler(ctx) {
 
   async function sendChunk(id, idx, req, res, next) {
     const v = await ctx.db.get(
-      `SELECT v.chunks, v.size, p.created_at AS posted_at, s.expires_at AS story_expires
+      `SELECT v.chunks, v.size, p.created_at AS posted_at, s.expires_at AS story_expires,
+              EXISTS(SELECT 1 FROM messages WHERE video_id = v.id) AS dm
        FROM videos v LEFT JOIN posts p ON p.video_id = v.id LEFT JOIN stories s ON s.video_id = v.id
        WHERE v.id = ? AND v.complete = 1`,
       id,
     );
-    if (!v || idx >= v.chunks) return next();
+    if (!v || v.dm || idx >= v.chunks) return next();
     // Fin de vie : durée de vie de la publication (gardée : 30 jours de cache, renouvelés), fin de la
     // story ; vidéo pas encore publiée : 1 h
     const end = v.posted_at ? expiresAt(ctx, v.posted_at) ?? Date.now() + 30 * 86400 * 1000 : v.story_expires || Date.now() + 3600 * 1000;
@@ -140,12 +191,13 @@ function videoHandler(ctx) {
     const m = /^\/([a-f0-9]{32})\.(mp4|webm)$/.exec(req.path);
     if (!m) return next();
     const v = await ctx.db.get(
-      'SELECT v.mime, v.size, p.created_at AS posted_at FROM videos v LEFT JOIN posts p ON p.video_id = v.id WHERE v.id = ? AND v.complete = 1',
+      `SELECT v.mime, v.size, p.created_at AS posted_at, EXISTS(SELECT 1 FROM messages WHERE video_id = v.id) AS dm
+       FROM videos v LEFT JOIN posts p ON p.video_id = v.id WHERE v.id = ? AND v.complete = 1`,
       m[1],
     );
     // Vidéo expirée : plus jamais diffusée, même avant le ménage
     const lifeEnd = v?.posted_at ? expiresAt(ctx, v.posted_at) : null;
-    if (!v || (lifeEnd && lifeEnd <= Date.now())) return next();
+    if (!v || v.dm || (lifeEnd && lifeEnd <= Date.now())) return next();
     const type = v.mime === 'video/webm' ? 'video/webm' : 'video/mp4';
     res.setHeader('Content-Type', type);
     res.setHeader('Accept-Ranges', 'bytes');
@@ -157,52 +209,50 @@ function videoHandler(ctx) {
     res.setHeader('Vercel-CDN-Cache-Control', 'no-store');
     res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
     res.setHeader('X-Content-Type-Options', 'nosniff');
-
-    let start = 0;
-    let end = v.size - 1;
-    const range = /^bytes=(\d*)-(\d*)$/.exec(req.get('range') || '');
-    if (range) {
-      if (range[1] === '' && range[2] !== '') {
-        start = Math.max(0, v.size - Number(range[2])); // « bytes=-500 » : les 500 derniers octets
-      } else {
-        start = Number(range[1] || 0);
-        if (range[2] !== '') end = Math.min(end, Number(range[2]));
-      }
-      if (start >= v.size || start > end) {
-        res.setHeader('Content-Range', `bytes */${v.size}`);
-        return res.status(416).end();
-      }
-    }
-    // Une réponse ne dépasse jamais 3 Mo : le lecteur demande la suite de lui-même
-    end = Math.min(end, start + RESPONSE_CAP - 1);
-    const first = Math.floor(start / CHUNK);
-    const last = Math.floor(end / CHUNK);
-    const parts = [];
-    const missing = [];
-    for (let i = first; i <= last; i++) {
-      const hit = cache.get(`${m[1]}:${i}`);
-      parts[i - first] = hit ? hit.data : null;
-      if (!hit) missing.push(i);
-    }
-    if (missing.length) {
-      const rows = await ctx.db.all(
-        `SELECT idx, data FROM video_chunks WHERE video_id = ? AND idx IN (${missing.map(() => '?').join(',')})`,
-        m[1], ...missing,
-      );
-      for (const r of rows) {
-        const data = Buffer.from(r.data);
-        parts[r.idx - first] = data;
-        cache.set(`${m[1]}:${r.idx}`, { data });
-      }
-    }
-    if (parts.some((p) => !p)) return res.status(500).end();
-    const buf = Buffer.concat(parts).subarray(start - first * CHUNK, end - first * CHUNK + 1);
-    const partial = Boolean(range) || end < v.size - 1;
-    res.status(partial ? 206 : 200);
-    if (partial) res.setHeader('Content-Range', `bytes ${start}-${end}/${v.size}`);
-    res.setHeader('Content-Length', buf.length);
-    res.end(req.method === 'HEAD' ? undefined : buf);
+    return sendRange(ctx, cache, req, res, m[1], v.size);
   };
 }
 
-module.exports = { purgeExpired, expiresAt, liveSince, CHUNK, maxBytes, PER_DAY, TYPES, newId, videoUrl, idFromUrl, looksLikeVideo, storageUsed, cleanup, removeVideo, videoHandler };
+// Vidéos des messages privés (et leur image d'aperçu) : servies seulement à l'expéditeur et au
+// destinataire, ou à l'administration si le message a été signalé. Jamais gardées par le réseau
+// de Vercel ; le navigateur les garde un jour, pour ce compte seulement.
+const dmVideoUrl = (id, ext) => `/media/dm/${id}.${ext}`;
+const dmPosterUrl = (id) => `/media/dm/${id}.jpg`;
+function dmVideoHandler(ctx) {
+  return async (req, res, next) => {
+    if (req.method !== 'GET' && req.method !== 'HEAD') return next();
+    const m = /^\/([a-f0-9]{32})\.(mp4|webm|jpg)$/.exec(req.path);
+    if (!m || !req.user) return next();
+    const v = await ctx.db.get('SELECT id, mime, size, poster FROM videos WHERE id = ? AND complete = 1', m[1]);
+    if (!v) return next();
+    // Une des deux personnes d'une conversation où la vidéo a été envoyée, ou l'administration si
+    // l'un de ces messages fait l'objet d'un signalement encore ouvert
+    const party = await ctx.db.get('SELECT 1 FROM messages WHERE video_id = ? AND (sender_id = ? OR recipient_id = ?) LIMIT 1', v.id, req.user.id, req.user.id);
+    const reported = !party && req.user.is_admin && (await ctx.db.get(
+      `SELECT 1 FROM reports r JOIN messages msg ON msg.id = r.target_id
+       WHERE r.target_type = 'message' AND r.resolved_at IS NULL AND msg.video_id = ? LIMIT 1`,
+      v.id,
+    ));
+    if (!party && !reported) return next();
+    res.setHeader('Cache-Control', 'private, max-age=86400');
+    res.setHeader('Vary', 'Cookie');
+    res.setHeader('CDN-Cache-Control', 'no-store');
+    res.setHeader('Vercel-CDN-Cache-Control', 'no-store');
+    res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    if (m[2] === 'jpg') {
+      const pm = typeof v.poster === 'string' && /^\/media\/([a-f0-9]{32})\.(jpg|png|gif|webp)$/.exec(v.poster);
+      const row = pm && (await ctx.db.get('SELECT mime, data FROM media WHERE id = ?', pm[1]));
+      if (!row) return next();
+      const data = Buffer.from(row.data);
+      res.setHeader('Content-Type', row.mime);
+      res.setHeader('Content-Length', data.length);
+      return res.end(req.method === 'HEAD' ? undefined : data);
+    }
+    res.setHeader('Content-Type', v.mime === 'video/webm' ? 'video/webm' : 'video/mp4');
+    res.setHeader('Accept-Ranges', 'bytes');
+    return sendRange(ctx, ctx.videoCache, req, res, v.id, v.size);
+  };
+}
+
+module.exports = { purgeExpired, expiresAt, liveSince, CHUNK, maxBytes, PER_DAY, TYPES, newId, videoUrl, idFromUrl, looksLikeVideo, storageUsed, cleanup, removeVideo, videoHandler, dmVideoHandler, dmVideoUrl, dmPosterUrl };

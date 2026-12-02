@@ -350,6 +350,8 @@ async function counters(ctx, userId) {
 // Séries (🔥) : deux personnes qui se sont écrit (chacune au moins un message) chaque jour,
 // plusieurs jours d'affilée (heure de Paris). « En danger » : la série tient encore, mais
 // aujourd'hui l'un des deux n'a pas encore écrit (elle s'arrête à minuit).
+// Boost : un jour où les deux se sont envoyé une vidéo compte double (deux flammes au lieu d'une) ;
+// un seul jour boosté suffit à allumer la flamme.
 // ---------------------------------------------------------------------------
 const PARIS_DAY = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Paris', year: 'numeric', month: '2-digit', day: '2-digit' });
 const dayOf = (ms) => PARIS_DAY.format(new Date(ms)); // « 2026-11-26 »
@@ -364,31 +366,54 @@ async function streaksFor(ctx, userId, otherIds, now = Date.now()) {
   if (!ids.length) return out;
   const marks = ids.map(() => '?').join(',');
   const rows = await ctx.db.all(
-    `SELECT sender_id, recipient_id, created_at FROM messages
+    `SELECT sender_id, recipient_id, created_at, video_id FROM messages
      WHERE created_at > ? AND ((sender_id = ? AND recipient_id IN (${marks})) OR (recipient_id = ? AND sender_id IN (${marks})))`,
     now - (STREAK_DAYS + 2) * 86400e3, userId, ...ids, userId, ...ids,
   );
-  const days = new Map(); // autre compte → jour → { me, them }
+  const days = new Map(); // autre compte → jour → { me, them, vidéo de moi, vidéo de l'autre }
   for (const r of rows) {
     const other = r.sender_id === userId ? r.recipient_id : r.sender_id;
     let m = days.get(other);
     if (!m) days.set(other, (m = new Map()));
     const d = dayOf(r.created_at);
-    const e = m.get(d) || { me: false, them: false };
-    if (r.sender_id === userId) e.me = true;
-    else e.them = true;
+    const e = m.get(d) || { me: false, them: false, vme: false, vthem: false };
+    if (r.sender_id === userId) {
+      e.me = true;
+      if (r.video_id) e.vme = true;
+    } else {
+      e.them = true;
+      if (r.video_id) e.vthem = true;
+    }
     m.set(d, e);
   }
   const today = dayOf(now);
   for (const [other, m] of days) {
     const done = (d) => Boolean(m.get(d)?.me && m.get(d)?.them);
+    const boosted = (d) => Boolean(m.get(d)?.vme && m.get(d)?.vthem);
     let d = done(today) ? today : dayBefore(today);
     let n = 0;
+    let boosts = 0;
     while (done(d) && n < STREAK_DAYS) {
       n += 1;
+      if (boosted(d)) boosts += 1;
       d = dayBefore(d);
     }
-    if (n >= 2) out.set(other, { days: n, atRisk: !done(today), mine: Boolean(m.get(today)?.me) });
+    const flames = n + boosts;
+    const t = m.get(today) || {};
+    // Flamme allumée (au moins deux) ; ou, sans flamme, une vidéo échangée aujourd'hui (pour proposer le boost)
+    if (flames >= 2 || t.vme || t.vthem) {
+      out.set(other, {
+        days: n,
+        flames: flames >= 2 ? flames : 0,
+        boosts,
+        boosted: boosted(today),
+        atRisk: flames >= 2 && !done(today),
+        mine: Boolean(t.me),
+        videoMine: Boolean(t.vme),
+        videoThem: Boolean(t.vthem),
+        capped: n >= STREAK_DAYS,
+      });
+    }
   }
   return out;
 }
@@ -488,7 +513,7 @@ async function freshSince(ctx, userId, { n = null, m = null } = {}) {
   }
   if (m !== null && top.m > m) {
     const row = await ctx.db.get(
-      `SELECT m.id, m.body, m.flagged, m.post_id, m.created_at, u.id AS user_id, u.username, u.display_name, u.avatar, u.verified_at
+      `SELECT m.id, m.body, m.flagged, m.post_id, m.video_id, m.created_at, u.id AS user_id, u.username, u.display_name, u.avatar, u.verified_at
        FROM messages m JOIN users u ON u.id = m.sender_id
        WHERE m.recipient_id = ? AND m.id > ? AND m.read_at IS NULL AND u.banned_at IS NULL
          AND m.sender_id NOT IN (SELECT blocked_id FROM blocks WHERE blocker_id = ? UNION SELECT blocker_id FROM blocks WHERE blocked_id = ?)
@@ -499,7 +524,7 @@ async function freshSince(ctx, userId, { n = null, m = null } = {}) {
       out.message = {
         id: row.id,
         from: authorOf(row),
-        body: row.flagged ? 'Message masqué' : row.body || (row.post_id ? 'a partagé une publication avec toi' : ''),
+        body: row.flagged ? 'Message masqué' : row.body || (row.video_id ? 't’a envoyé une vidéo 🎥' : row.post_id ? 'a partagé une publication avec toi' : ''),
         createdAt: row.created_at,
       };
     }

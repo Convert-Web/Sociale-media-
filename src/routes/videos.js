@@ -108,12 +108,13 @@ module.exports = function videoRoutes(ctx) {
     res.json({ video: { id: v.id, url: V.videoUrl(v.id, V.TYPES[v.mime]), poster: v.poster, width: v.width, height: v.height, duration: v.duration, size: v.size } });
   });
 
-  // Annuler un envoi (avant publication)
+  // Annuler un envoi (avant publication ou envoi en message)
   r.delete('/videos/:id', async (req, res) => {
     const v = await db.get(
       `SELECT id FROM videos WHERE id = ? AND owner_id = ?
          AND id NOT IN (SELECT video_id FROM posts WHERE video_id IS NOT NULL)
-         AND id NOT IN (SELECT video_id FROM stories WHERE video_id IS NOT NULL)`,
+         AND id NOT IN (SELECT video_id FROM stories WHERE video_id IS NOT NULL)
+         AND id NOT IN (SELECT video_id FROM messages WHERE video_id IS NOT NULL)`,
       String(req.params.id), req.user.id,
     );
     if (v) await V.removeVideo(ctx, v.id);
@@ -123,13 +124,15 @@ module.exports = function videoRoutes(ctx) {
   return r;
 };
 
-// Vidéo jointe à une publication : vérifiée (auteur, envoi terminé, pas déjà publiée)
+// Vidéo jointe à une publication, une story ou un message : vérifiée (auteur, envoi terminé, pas
+// déjà utilisée ailleurs)
 module.exports.attachVideo = async function attachVideo(ctx, user, id) {
   if (!id) return null;
   const v = await ctx.db.get(
     `SELECT * FROM videos WHERE id = ? AND owner_id = ? AND complete = 1
        AND id NOT IN (SELECT video_id FROM posts WHERE video_id IS NOT NULL)
-       AND id NOT IN (SELECT video_id FROM stories WHERE video_id IS NOT NULL)`,
+       AND id NOT IN (SELECT video_id FROM stories WHERE video_id IS NOT NULL)
+       AND id NOT IN (SELECT video_id FROM messages WHERE video_id IS NOT NULL)`,
     String(id), user.id,
   );
   if (!v) fail(400, 'La vidéo n’a pas été entièrement envoyée. Réessaie.');

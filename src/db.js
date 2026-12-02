@@ -545,6 +545,8 @@ const COLUMNS = [
   ['video_views', 'updated_at', 'INTEGER'],
   // Messages : vidéo partagée
   ['messages', 'post_id', 'INTEGER'],
+  // Messages : vidéo envoyée en message privé (visible des deux personnes seulement)
+  ['messages', 'video_id', 'TEXT'],
   // Notifications : commentaire, LIVE, extrait
   ['notifications', 'comment_id', 'INTEGER'],
   ['notifications', 'live_id', 'INTEGER'],
@@ -646,6 +648,7 @@ async function openDatabase({ url, authToken }) {
     CREATE INDEX IF NOT EXISTS idx_posts_sound ON posts(sound_id, id);
     CREATE INDEX IF NOT EXISTS idx_comments_parent ON comments(parent_id) WHERE parent_id IS NOT NULL;
     CREATE INDEX IF NOT EXISTS idx_messages_post ON messages(post_id) WHERE post_id IS NOT NULL;
+    CREATE INDEX IF NOT EXISTS idx_messages_video ON messages(video_id) WHERE video_id IS NOT NULL;
     CREATE INDEX IF NOT EXISTS idx_notifications_comment ON notifications(comment_id) WHERE comment_id IS NOT NULL;
     CREATE INDEX IF NOT EXISTS idx_posts_journal ON posts(journal_id) WHERE journal_id IS NOT NULL;
     CREATE INDEX IF NOT EXISTS idx_posts_subject ON posts(subject_id, user_id) WHERE subject_id IS NOT NULL;

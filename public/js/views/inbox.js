@@ -164,14 +164,24 @@ function preview(c) {
   const last = c.lastMessage;
   // Non lus derrière son propre dernier message : on annonce les nouveaux messages
   if (c.unread && last.fromMe) return `${c.unread > 9 ? '9+' : c.unread} nouveau${c.unread > 1 ? 'x' : ''} message${c.unread > 1 ? 's' : ''}`;
+  if (!last.body && last.video) return last.fromMe ? (last.seen ? 'Vu · Vidéo envoyée' : 'Tu as envoyé une vidéo') : '🎥 T’a envoyé une vidéo';
   if (!last.body && last.post) return last.fromMe ? 'Tu as partagé une publication' : 'A partagé une publication';
   return `${last.fromMe ? (last.seen ? 'Vu · ' : 'Toi : ') : ''}${last.body}`;
 }
 
-// Série (🔥 jours d'affilée à s'écrire) ; ⏳ : elle s'arrête ce soir si personne n'écrit
+// Flamme (🔥 jours d'affilée à s'écrire, les jours de vidéos échangées comptent double) ;
+// pastille en dégradé : flamme boostée aujourd'hui ; ⏳ : elle s'éteint ce soir si personne n'écrit
 export function streakChip(st) {
-  if (!st?.days) return null;
-  return h('span', { class: `streak${st.atRisk ? ' risk' : ''}`, title: st.atRisk ? `Série de ${st.days} jours : écrivez-vous aujourd’hui pour la garder` : `Série de ${st.days} jours d’affilée` }, `🔥 ${st.days >= 120 ? '120+' : st.days}`, st.atRisk ? ' ⏳' : null);
+  const n = st?.flames ?? st?.days ?? 0;
+  if (n < 2) return null;
+  const days = st.days || n;
+  const boosts = st.boosts ? `, dont ${st.boosts} boosté${st.boosts > 1 ? 's' : ''} en vidéo` : '';
+  const title = st.atRisk
+    ? `Flamme de ${n} : écrivez-vous aujourd’hui pour la garder`
+    : st.boosted
+      ? `Flamme boostée : vous vous êtes envoyé des vidéos aujourd’hui, la journée compte double`
+      : `Flamme de ${n} (${days} jour${days > 1 ? 's' : ''} d’affilée${boosts})`;
+  return h('span', { class: `streak${st.atRisk ? ' risk' : ''}${st.boosted ? ' boost' : ''}`, title }, `🔥 ${n}${st.capped ? '+' : ''}`, st.atRisk ? ' ⏳' : null);
 }
 
 export function convRow(c, active = false) {

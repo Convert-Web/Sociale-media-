@@ -4,6 +4,7 @@ const { requireAuth, requireAdmin } = require('../auth');
 const { fail, text, intParam } = require('../http');
 const { deletePost, deleteUser, deleteComment } = require('../accounts');
 const { deleteUploads } = require('../uploads');
+const V = require('../videos');
 
 const REASONS = {
   spam: 'Spam ou arnaque',
@@ -91,11 +92,14 @@ module.exports = function moderationRoutes(ctx) {
       } else if (row.target_type === 'message') {
         // Seul le message signalé est montré à l'administration, jamais le reste de la conversation
         const m = await db.get(
-          `SELECT m.id, m.body, s.username, s.display_name, r.username AS to_username, r.display_name AS to_name
-           FROM messages m JOIN users s ON s.id = m.sender_id JOIN users r ON r.id = m.recipient_id WHERE m.id = ?`,
+          `SELECT m.id, m.body, m.video_id, v.mime, v.poster, s.username, s.display_name, r.username AS to_username, r.display_name AS to_name
+           FROM messages m JOIN users s ON s.id = m.sender_id JOIN users r ON r.id = m.recipient_id
+           LEFT JOIN videos v ON v.id = m.video_id WHERE m.id = ?`,
           row.target_id,
         );
-        if (m) target = { id: m.id, text: m.body, author: m.username, authorName: m.display_name, link: null, to: m.to_username, toName: m.to_name };
+        // Vidéo signalée : visible de l'administration (adresse réservée, ouverte aux admins tant que le signalement existe)
+        const video = m?.video_id ? V.dmVideoUrl(m.video_id, V.TYPES[m.mime] || 'mp4') : null;
+        if (m) target = { id: m.id, text: m.body || (video ? 'Vidéo envoyée en message' : ''), image: m?.video_id && m.poster ? V.dmPosterUrl(m.video_id) : null, author: m.username, authorName: m.display_name, link: video, to: m.to_username, toName: m.to_name };
       } else if (row.target_type === 'live') {
         const l = await db.get('SELECT l.id, l.title, l.ended_at, u.username, u.display_name FROM lives l JOIN users u ON u.id = l.user_id WHERE l.id = ?', row.target_id);
         if (l) target = { id: l.id, text: l.title || 'LIVE', author: l.username, authorName: l.display_name, link: l.ended_at ? `/@${l.username}` : `/live/${l.username}` };
@@ -133,7 +137,9 @@ module.exports = function moderationRoutes(ctx) {
       } else if (report.target_type === 'comment') {
         await deleteComment(ctx, report.target_id);
       } else if (report.target_type === 'message') {
+        const msg = await db.get('SELECT video_id FROM messages WHERE id = ?', report.target_id);
         await db.run('DELETE FROM messages WHERE id = ?', report.target_id);
+        if (msg?.video_id) await V.removeVideo(ctx, msg.video_id);
       } else if (report.target_type === 'live') {
         await db.run('UPDATE lives SET ended_at = COALESCE(ended_at, ?) WHERE id = ?', Date.now(), report.target_id);
       } else {

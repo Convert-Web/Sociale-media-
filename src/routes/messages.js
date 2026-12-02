@@ -7,6 +7,8 @@ const { throttle } = require('../antispam');
 const { authorOf, counters, pushCounters, isBlocked, areFriends, flaggedLabels, getPost, prefs, onlineSet, touchPresence, isTyping, freshSince, unreadTotal, absoluteUrl, streaksFor } = require('../social');
 const { moderate, autoReport } = require('../contentFilter');
 const { sendPush } = require('../push');
+const { attachVideo } = require('./videos');
+const V = require('../videos');
 
 const HIDDEN = 'Message masqué : contenu potentiellement offensant';
 
@@ -26,7 +28,27 @@ module.exports = function messageRoutes(ctx) {
     return map;
   }
 
-  const serializeMessage = (m, posts) => ({
+  // Vidéos envoyées en message : adresses réservées aux deux personnes (/media/dm)
+  async function videoInfos(rows) {
+    const ids = [...new Set(rows.map((m) => m.video_id).filter(Boolean))];
+    const map = new Map();
+    if (!ids.length) return map;
+    const list = await db.all(`SELECT id, mime, width, height, duration, size, poster FROM videos WHERE complete = 1 AND id IN (${ids.map(() => '?').join(',')})`, ...ids);
+    for (const v of list) {
+      map.set(v.id, {
+        id: v.id,
+        url: V.dmVideoUrl(v.id, V.TYPES[v.mime] || 'mp4'),
+        poster: v.poster ? V.dmPosterUrl(v.id) : null,
+        width: v.width,
+        height: v.height,
+        duration: v.duration,
+        size: v.size,
+      });
+    }
+    return map;
+  }
+
+  const serializeMessage = (m, posts, videos) => ({
     id: m.id,
     body: m.body,
     lang: detectLang(m.body),
@@ -35,6 +57,7 @@ module.exports = function messageRoutes(ctx) {
     recipientId: m.recipient_id,
     readAt: m.read_at,
     post: m.post_id ? posts?.get(m.post_id) || { id: m.post_id, unavailable: true } : null,
+    video: m.video_id ? videos?.get(m.video_id) || { unavailable: true } : null,
     // Filtre automatique : message masqué chez le destinataire derrière un avertissement
     flagged: flaggedLabels(m.flagged),
   });
@@ -55,19 +78,19 @@ module.exports = function messageRoutes(ctx) {
     return null;
   }
 
-  async function send(req, other, body, postId) {
+  async function send(req, other, body, postId, videoId = null) {
     if (other.id === req.user.id) fail(400, 'Tu ne peux pas t’écrire à toi-même.');
     const refused = await canMessage(req.user, other);
     if (refused) fail(403, refused, 'DM_REFUSED');
     await throttle(ctx, req.user, 'message');
     const flagged = body ? moderate(body) : null;
     const { lastInsertRowid } = await db.run(
-      'INSERT INTO messages (sender_id, recipient_id, body, flagged, post_id, created_at) VALUES (?, ?, ?, ?, ?, ?)',
-      req.user.id, other.id, body, flagged, postId, Date.now(),
+      'INSERT INTO messages (sender_id, recipient_id, body, flagged, post_id, video_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+      req.user.id, other.id, body, flagged, postId, videoId, Date.now(),
     );
     await autoReport(ctx, 'message', lastInsertRowid, flagged);
     const row = await db.get('SELECT * FROM messages WHERE id = ?', lastInsertRowid);
-    const message = serializeMessage(row, await previews([row], req.user));
+    const message = serializeMessage(row, await previews([row], req.user), await videoInfos([row]));
     const from = authorOf({ ...req.user, user_id: req.user.id });
     ctx.hub.send(other.id, 'message', { message, from });
     ctx.hub.send(req.user.id, 'message', { message, from, echo: true });
@@ -75,7 +98,7 @@ module.exports = function messageRoutes(ctx) {
     if (prefs(other).messages) {
       await sendPush(ctx, other.id, {
         title: req.user.display_name,
-        body: flagged ? HIDDEN : postId && !body ? 'a partagé une publication avec toi' : body.length > 140 ? `${body.slice(0, 137)}…` : body,
+        body: flagged ? HIDDEN : videoId && !body ? 't’a envoyé une vidéo 🎥' : postId && !body ? 'a partagé une publication avec toi' : body.length > 140 ? `${body.slice(0, 137)}…` : body,
         icon: absoluteUrl(ctx, req.user.avatar),
         url: `/messages/${req.user.username}`,
         // Les messages d'une même personne se regroupent (« 3 nouveaux messages », voir sw.js)
@@ -98,7 +121,7 @@ module.exports = function messageRoutes(ctx) {
          GROUP BY other_id
        )
        SELECT conv.other_id AS user_id, u.username, u.display_name, u.avatar, u.verified_at,
-              m.body, m.created_at, m.sender_id, m.flagged, m.post_id, m.read_at,
+              m.body, m.created_at, m.sender_id, m.flagged, m.post_id, m.video_id, m.read_at,
               (SELECT COUNT(*) FROM messages x WHERE x.sender_id = conv.other_id AND x.recipient_id = ? AND x.read_at IS NULL) AS unread
        FROM conv
        JOIN messages m ON m.id = conv.last_id
@@ -120,6 +143,7 @@ module.exports = function messageRoutes(ctx) {
           fromMe: row.sender_id === me,
           seen: Boolean(row.read_at),
           post: Boolean(row.post_id),
+          video: Boolean(row.video_id),
         },
         unread: row.unread,
       })),
@@ -154,6 +178,7 @@ module.exports = function messageRoutes(ctx) {
     }
     const { seen } = await db.get('SELECT COALESCE(MAX(id), 0) AS seen FROM messages WHERE sender_id = ? AND recipient_id = ? AND read_at IS NOT NULL', me, other.id);
     const posts = await previews(rows, req.user);
+    const videos = await videoInfos(rows);
     // En tête d'une conversation : qui est la personne (abonnés, relation)
     const rel = before || after
       ? null
@@ -172,14 +197,14 @@ module.exports = function messageRoutes(ctx) {
         online,
         ...(rel ? { followers: rel.followers, isFollowing: !!rel.following, followsMe: !!rel.followed_by } : {}),
       },
-      messages: rows.reverse().map((m) => serializeMessage(m, posts)),
+      messages: rows.reverse().map((m) => serializeMessage(m, posts, videos)),
       hasMore: !after && rows.length === limit,
       seenUpTo: seen,
       // Sans connexion permanente, « écrit… » arrive avec la relecture régulière
       typing: !blockedByMe && !blockedMe && (await isTyping(ctx, other.id, me)),
       blocked: blockedByMe || blockedMe,
-      // Série du jour (🔥), seulement à l'ouverture de la conversation
-      streak: before || after ? undefined : (await streaksFor(ctx, me, [other.id])).get(other.id) || null,
+      // Flamme (🔥) : à l'ouverture de la conversation, et quand de nouveaux messages arrivent
+      streak: before || (after && !rows.length) ? undefined : (await streaksFor(ctx, me, [other.id])).get(other.id) || null,
       blockedByMe,
       blockedMe,
       refused: await canMessage(req.user, other),
@@ -195,8 +220,17 @@ module.exports = function messageRoutes(ctx) {
       if (!p) fail(404, 'Cette vidéo n’est pas disponible.');
       postId = p.id;
     }
-    if (!body && !postId) fail(400, 'Écris un message.');
-    res.status(201).json({ message: await send(req, other, body, postId) });
+    // Vidéo filmée ou choisie sur le téléphone, envoyée d'abord en morceaux (/api/videos)
+    let videoId = null;
+    if (req.body?.videoId) {
+      if (postId) fail(400, 'Une vidéo à la fois.');
+      videoId = (await attachVideo(ctx, req.user, String(req.body.videoId))).id;
+    }
+    if (!body && !postId && !videoId) fail(400, 'Écris un message.');
+    const message = await send(req, other, body, postId, videoId);
+    // Flamme à jour (une vidéo peut la booster) : affichée aussitôt dans la conversation
+    const streak = (await streaksFor(ctx, req.user.id, [other.id])).get(other.id) || null;
+    res.status(201).json({ message, streak });
   });
 
   r.post('/conversations/:username/read', async (req, res) => {

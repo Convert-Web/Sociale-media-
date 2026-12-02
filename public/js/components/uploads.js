@@ -17,7 +17,18 @@ function ensureDock() {
   return dock;
 }
 
-const busy = () => [...jobs].some((j) => j.state === 'running');
+// Vidéo envoyée en message privé (hors de cette file) : compte aussi comme un envoi en cours
+let held = 0;
+export function holdUpload() {
+  held += 1;
+  let done = false;
+  return () => {
+    if (done) return;
+    done = true;
+    held -= 1;
+  };
+}
+const busy = () => held > 0 || [...jobs].some((j) => j.state === 'running');
 // Un envoi est-il en cours ? (la mise à jour de l'application attend la fin de l'envoi)
 export const uploading = () => busy();
 // Quitter la page pendant un envoi : le navigateur demande confirmation

@@ -8439,3 +8439,124 @@ body.has-player .main {
 .post-subject .post-actu-ic {
   background: #0b0a10;
 }
+
+/* ── Messages vidéo et flamme boostée ─────────────────────────────────────── */
+.streak.boost {
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: var(--grad);
+  color: #fff;
+}
+.dm-head .streak.boost {
+  display: inline-block;
+}
+.dm-streak-hint.boost {
+  background: color-mix(in srgb, #7b5cff 16%, transparent);
+}
+.dm-streak-hint.soft {
+  background: var(--bg-2);
+  color: var(--muted);
+  font-size: 12.5px;
+}
+.dm-video {
+  position: relative;
+  display: block;
+  width: min(230px, 62vw);
+  max-height: 420px;
+  border-radius: 18px;
+  overflow: hidden;
+  background: #0b0a10;
+  cursor: pointer;
+}
+.dm-video video,
+.dm-video img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  background: #0b0a10;
+}
+.dm-video img {
+  object-fit: cover;
+}
+.dm-video-play {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+}
+.dm-video-play > span {
+  display: grid;
+  place-items: center;
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  background: rgba(11, 10, 16, 0.58);
+  color: #fff;
+}
+.dm-video-dur {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  padding: 2px 7px;
+  border-radius: 8px;
+  background: rgba(11, 10, 16, 0.62);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+.dm-up {
+  cursor: default;
+}
+.dm-up-state {
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  bottom: 22px;
+  text-align: center;
+  color: #fff;
+  font-size: 13px;
+}
+.dm-up-state b {
+  display: inline-block;
+  padding: 3px 9px;
+  border-radius: 9px;
+  background: rgba(11, 10, 16, 0.62);
+  font-variant-numeric: tabular-nums;
+}
+.dm-up-track {
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  bottom: 12px;
+  height: 4px;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.3);
+  overflow: hidden;
+}
+.dm-up-bar {
+  display: block;
+  width: 100%;
+  height: 100%;
+  background: #fff;
+  transform: scaleX(0.02);
+  transform-origin: left;
+  transition: transform 0.25s;
+}
+.dm-up.failed .dm-up-track {
+  display: none;
+}
+.dm-up-retry {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  padding: 9px 16px;
+  border-radius: 14px;
+  background: var(--grad);
+  color: #fff;
+  font-weight: 700;
+}
