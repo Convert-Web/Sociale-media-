@@ -51,7 +51,13 @@ const USER_SELECT = `
     EXISTS(SELECT 1 FROM follow_requests r WHERE r.requester_id = v.id AND r.target_id = u.id) AS requested,
     EXISTS(SELECT 1 FROM blocks b WHERE b.blocker_id = v.id AND b.blocked_id = u.id) AS blocked,
     EXISTS(SELECT 1 FROM blocks b WHERE b.blocker_id = u.id AND b.blocked_id = v.id) AS blocked_by,
-    ${LIVE_OF('u.id')} AS live_id
+    ${LIVE_OF('u.id')} AS live_id,
+    (SELECT CASE WHEN COUNT(*) = 0 THEN 0 WHEN SUM(CASE WHEN s.user_id = v.id OR sv.user_id IS NOT NULL THEN 0 ELSE 1 END) > 0 THEN 2 ELSE 1 END
+       FROM stories s LEFT JOIN story_views sv ON sv.story_id = s.id AND sv.user_id = v.id
+       WHERE s.user_id = u.id AND s.expires_at > ${NOW_MS} AND COALESCE(v.id, 0) > 0
+         AND (u.id = v.id OR (u.banned_at IS NULL
+           AND (u.private_account = 0 OR EXISTS (SELECT 1 FROM follows fs WHERE fs.follower_id = v.id AND fs.followee_id = u.id))
+           AND NOT ${BLOCKED_WITH('u.id')}))) AS story_state
   FROM ${VIEWER} CROSS JOIN users u`;
 
 function serializeUser(ctx, u, viewer) {
@@ -70,6 +76,8 @@ function serializeUser(ctx, u, viewer) {
     live: u.live_id || null,
     online: ctx.hub.isOnline(u.id),
   };
+  // Stories en ligne : « new » (au moins une à voir), « seen » (toutes vues)
+  if ('story_state' in u) out.story = u.story_state === 2 ? 'new' : u.story_state === 1 ? 'seen' : null;
   if ('followers_count' in u) {
     out.counts = { followers: u.followers_count, following: u.following_count, likes: u.likes_count, posts: u.posts_count };
     out.isFollowing = Boolean(u.is_following);
@@ -447,9 +455,9 @@ async function freshSince(ctx, userId, { n = null, m = null } = {}) {
   }
   if (m !== null && top.m > m) {
     const row = await ctx.db.get(
-      `SELECT m.id, m.body, m.flagged, m.post_id, m.video_id, m.created_at, u.id AS user_id, u.username, u.display_name, u.avatar, u.verified_at
+      `SELECT m.id, m.body, m.flagged, m.post_id, m.video_id, m.image, m.story_id, m.created_at, u.id AS user_id, u.username, u.display_name, u.avatar, u.verified_at
        FROM messages m JOIN users u ON u.id = m.sender_id
-       WHERE m.recipient_id = ? AND m.id > ? AND m.read_at IS NULL AND u.banned_at IS NULL
+       WHERE m.recipient_id = ? AND m.id > ? AND m.read_at IS NULL AND m.deleted_at IS NULL AND u.banned_at IS NULL
          AND m.sender_id NOT IN (SELECT blocked_id FROM blocks WHERE blocker_id = ? UNION SELECT blocker_id FROM blocks WHERE blocked_id = ?)
        ORDER BY m.id DESC LIMIT 1`,
       userId, m, userId, userId,
@@ -458,7 +466,11 @@ async function freshSince(ctx, userId, { n = null, m = null } = {}) {
       out.message = {
         id: row.id,
         from: authorOf(row),
-        body: row.flagged ? 'Message masqué' : row.body || (row.video_id ? 't’a envoyé une vidéo 🎥' : row.post_id ? 'a partagé une publication avec toi' : ''),
+        body: row.flagged
+          ? 'Message masqué'
+          : row.story_id
+            ? `a répondu à ta story : ${row.body}`
+            : row.body || (row.video_id ? 't’a envoyé une vidéo 🎥' : row.image ? 't’a envoyé une photo 📷' : row.post_id ? 'a partagé une publication avec toi' : ''),
         createdAt: row.created_at,
       };
     }

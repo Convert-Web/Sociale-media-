@@ -116,6 +116,9 @@ async function deleteUser(ctx, userId) {
     await t.run('DELETE FROM media WHERE owner_id = ?', userId);
     await t.run('DELETE FROM notifications WHERE user_id = ? OR actor_id = ?', userId, userId);
     await t.run('DELETE FROM follows WHERE follower_id = ? OR followee_id = ?', userId, userId);
+    // Messages : photos envoyées, réactions, puis les messages eux-mêmes
+    for (const msg of await t.all('SELECT image FROM messages WHERE (sender_id = ? OR recipient_id = ?) AND image IS NOT NULL', userId, userId)) media.push(msg.image);
+    await t.run('DELETE FROM message_reactions WHERE user_id = ? OR message_id IN (SELECT id FROM messages WHERE sender_id = ? OR recipient_id = ?)', userId, userId, userId);
     await t.run('DELETE FROM messages WHERE sender_id = ? OR recipient_id = ?', userId, userId);
     await t.run('DELETE FROM flames WHERE user_id = ? OR other_id = ?', userId, userId);
     await t.run('DELETE FROM sessions WHERE user_id = ?', userId);

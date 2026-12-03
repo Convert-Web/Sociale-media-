@@ -193,12 +193,12 @@ function videoHandler(ctx) {
     const m = /^\/([a-f0-9]{32})\.(mp4|webm)$/.exec(req.path);
     if (!m) return next();
     const v = await ctx.db.get(
-      `SELECT v.mime, v.size, p.created_at AS posted_at, EXISTS(SELECT 1 FROM messages WHERE video_id = v.id) AS dm
-       FROM videos v LEFT JOIN posts p ON p.video_id = v.id WHERE v.id = ? AND v.complete = 1`,
+      `SELECT v.mime, v.size, p.created_at AS posted_at, s.expires_at AS story_expires, EXISTS(SELECT 1 FROM messages WHERE video_id = v.id) AS dm
+       FROM videos v LEFT JOIN posts p ON p.video_id = v.id LEFT JOIN stories s ON s.video_id = v.id WHERE v.id = ? AND v.complete = 1`,
       m[1],
     );
-    // Vidéo expirée : plus jamais diffusée, même avant le ménage
-    const lifeEnd = v?.posted_at ? expiresAt(ctx, v.posted_at) : null;
+    // Vidéo expirée (publication ou story) : plus jamais diffusée, même avant le ménage
+    const lifeEnd = v?.posted_at ? expiresAt(ctx, v.posted_at) : v?.story_expires || null;
     if (!v || v.dm || (lifeEnd && lifeEnd <= Date.now())) return next();
     const type = v.mime === 'video/webm' ? 'video/webm' : 'video/mp4';
     res.setHeader('Content-Type', type);
@@ -221,8 +221,35 @@ function videoHandler(ctx) {
 const dmVideoUrl = (id, ext) => `/media/dm/${id}.${ext}`;
 const dmPosterUrl = (id) => `/media/dm/${id}.jpg`;
 function dmVideoHandler(ctx) {
+  // Photo envoyée en message (/media/dm/m/<message>.<ext>) : mêmes règles que les vidéos
+  async function sendImage(messageId, req, res, next) {
+    const msg = await ctx.db.get('SELECT id, sender_id, recipient_id, image FROM messages WHERE id = ? AND image IS NOT NULL AND deleted_at IS NULL', messageId);
+    if (!msg) return next();
+    const party = msg.sender_id === req.user.id || msg.recipient_id === req.user.id;
+    const reported = !party && req.user.is_admin && (await ctx.db.get(
+      "SELECT 1 FROM reports WHERE target_type = 'message' AND target_id = ? AND resolved_at IS NULL LIMIT 1",
+      msg.id,
+    ));
+    if (!party && !reported) return next();
+    const pm = /^\/media\/([a-f0-9]{32})\.(jpg|png|gif|webp)$/.exec(msg.image);
+    const row = pm && (await ctx.db.get('SELECT mime, data FROM media WHERE id = ?', pm[1]));
+    if (!row) return next();
+    const data = Buffer.from(row.data);
+    res.setHeader('Cache-Control', 'private, max-age=86400');
+    res.setHeader('Vary', 'Cookie');
+    res.setHeader('CDN-Cache-Control', 'no-store');
+    res.setHeader('Vercel-CDN-Cache-Control', 'no-store');
+    res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Content-Type', row.mime);
+    res.setHeader('Content-Length', data.length);
+    return res.end(req.method === 'HEAD' ? undefined : data);
+  }
+
   return async (req, res, next) => {
     if (req.method !== 'GET' && req.method !== 'HEAD') return next();
+    const mi = /^\/m\/(\d{1,12})\.(jpg|png|gif|webp)$/.exec(req.path);
+    if (mi && req.user) return sendImage(Number(mi[1]), req, res, next);
     const m = /^\/([a-f0-9]{32})\.(mp4|webm|jpg)$/.exec(req.path);
     if (!m || !req.user) return next();
     const v = await ctx.db.get('SELECT id, mime, size, poster FROM videos WHERE id = ? AND complete = 1', m[1]);

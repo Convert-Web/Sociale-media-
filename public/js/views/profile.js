@@ -13,6 +13,7 @@ import { cropImage } from '../components/cropper.js';
 import { logout } from './auth.js';
 import { inviteFriends } from '../components/invite.js';
 import { uploadList, tapUpload } from '../components/uploads.js';
+import { storyRing, openUserStories } from '../components/stories.js';
 
 const backBtn = () => h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Retour', onclick: () => (history.length > 1 ? history.back() : navigate('/')) }, icon('back'));
 
@@ -40,9 +41,17 @@ export async function profileView(ctx) {
   const buildHead = () => h('header', { class: 'page-head profile-top' }, me ? h('a', { href: '/amis', class: 'icon-btn', 'aria-label': 'Trouver des amis' }, icon('userPlus')) : backBtn(), h('b', { class: 'profile-handle' }, `@${user.username}`, user.private ? icon('lock', 'icon-xs') : null), menuBtn);
 
   // Photo, nom, compteurs (reconstruits à chaque changement : nouvelle photo, abonnement…)
+  // Story en ligne : la photo s'entoure d'un anneau, un toucher l'ouvre
   const buildPic = () => (user.live
     ? h('a', { href: `/live/${enc(user.username)}`, class: 'profile-pic is-live', 'aria-label': 'Regarder le LIVE' }, avatar(user, 'xl', { live: true }))
-    : h('span', { class: 'profile-pic' }, avatar(user, 'xl')));
+    : user.story
+      ? h('button', {
+          type: 'button',
+          class: 'profile-pic has-story',
+          'aria-label': me ? 'Voir ta story' : `Voir la story de ${user.displayName}`,
+          onclick: () => openUserStories(user.username, { onClose: () => api.get(`/api/users/${enc(user.username)}`).then((r) => { user.story = r.user.story; render(); }).catch(() => {}) }),
+        }, storyRing(avatar(user, 'xl'), user.story))
+      : h('span', { class: 'profile-pic' }, avatar(user, 'xl')));
   const stat = (n, label, onclick) => h(onclick ? 'button' : 'span', { type: onclick ? 'button' : null, class: 'stat', onclick }, h('b', null, short(n)), h('small', null, label));
   const buildCounts = () => h(
     'div',

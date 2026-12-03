@@ -162,7 +162,7 @@ export function connectRealtime() {
       if (name === 'counters') store.setCounters(data);
       store.emit(`rt:${name}`, data);
     });
-  ['counters', 'notification', 'message', 'read', 'typing', 'comment'].forEach(relay);
+  ['counters', 'notification', 'message', 'msgupdate', 'read', 'typing', 'comment'].forEach(relay);
   source.onerror = () => {
     if (source?.readyState === EventSource.CLOSED) {
       source = null;

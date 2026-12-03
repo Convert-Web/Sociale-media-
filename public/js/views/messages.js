@@ -4,7 +4,7 @@
 import { api, enc } from '../api.js';
 import { store, isPolling, fastPoll } from '../store.js';
 import { navigate } from '../router.js';
-import { h, icon, avatar, spinner, emptyState, clock, dayLabel, richText, autosize, toast, modal, debounce, verifiedMark, short, confirmDialog } from '../dom.js';
+import { h, icon, avatar, spinner, emptyState, clock, dayLabel, richText, autosize, toast, modal, debounce, verifiedMark, short, confirmDialog, lightbox, shrinkImage } from '../dom.js';
 import { translateLink, myLang } from '../components/translate.js';
 import { sensitive } from '../components/sensitive.js';
 import { reportDialog } from '../components/report.js';
@@ -13,6 +13,14 @@ import { convRow, streakChip, FLAME_LEVELS, flameLevel, flamesLabel } from './in
 import { playNotifSound } from '../notify.js';
 import { readVideoInfo, uploadVideo, isVideoFile, noSave, clockLabel } from '../components/video.js';
 import { holdUpload } from '../components/uploads.js';
+import { openUserStories, storiesBar } from '../components/stories.js';
+
+// Réactions possibles (même liste que le serveur)
+const REACTIONS = ['❤️', '😂', '😮', '😢', '😡', '👍', '🔥', '🙏'];
+// Un à trois émojis seuls : affichés en grand, sans bulle
+const EMOJI_ONLY = /^(?:\p{Extended_Pictographic}(?:\uFE0F|\u200D\p{Extended_Pictographic}|\p{Emoji_Modifier})*\s*){1,3}$/u;
+// Extrait d'un message cité (réponse)
+const quoteText = (q) => (q.kind === 'deleted' ? 'Message retiré' : q.kind === 'video' ? '🎥 Vidéo' : q.kind === 'photo' ? '📷 Photo' : q.kind === 'post' ? 'Publication partagée' : q.body);
 
 // Choisir un compte (nouveau message)
 export function pickUser(title, onPick) {
@@ -131,32 +139,148 @@ function videoBubble(v) {
   return box;
 }
 
-function bubble(m, meId, other) {
+// Photo envoyée en message : aperçu à la bonne taille, agrandie au toucher
+function photoBubble(img) {
+  const ratio = img.ratio ? Math.min(16 / 9, Math.max(9 / 16, img.ratio)) : 3 / 4;
+  const pic = h('img', { src: img.url, alt: 'Photo', loading: 'lazy', decoding: 'async', draggable: 'false' });
+  pic.addEventListener('error', () => pic.closest('.dm-photo')?.replaceWith(h('div', { class: 'dm-post gone' }, icon('eyeOff', 'icon-sm'), 'Photo indisponible')), { once: true });
+  return h('button', { type: 'button', class: 'dm-photo', style: { aspectRatio: String(ratio) }, 'aria-label': 'Agrandir la photo', onclick: () => lightbox(img.url) }, pic);
+}
+
+// Réponse à une story : miniature (un toucher rouvre la story tant qu'elle est en ligne)
+function storyChip(m, mine, meId, other) {
+  const st = m.story;
+  const label = h('small', { class: 'dm-story-label' }, mine ? 'Tu as répondu à sa story' : 'A répondu à ta story');
+  if (st.expired || !st.image) return h('div', { class: 'dm-story-wrap' }, label, h('div', { class: 'dm-story gone' }, st.expired ? 'Story expirée' : 'Story'));
+  const owner = st.ownerId === meId ? store.user.username : other.username;
+  return h('div', { class: 'dm-story-wrap' }, label, h('button', { type: 'button', class: 'dm-story', 'aria-label': 'Revoir la story', onclick: () => openUserStories(owner, { startId: st.id }) }, h('img', { src: st.image, alt: '' }), st.video ? h('span', { class: 'dm-story-play', 'aria-hidden': 'true' }, icon('play', 'icon-xs')) : null));
+}
+
+// Réactions sous une bulle : regroupées par émoji ; un toucher sur la sienne la retire
+function reactionsRow(m, meId, act) {
+  const by = new Map();
+  for (const r of m.reactions || []) {
+    if (!by.has(r.emoji)) by.set(r.emoji, { n: 0, mine: false });
+    const x = by.get(r.emoji);
+    x.n += 1;
+    if (r.userId === meId) x.mine = true;
+  }
+  return h('div', { class: 'dm-reacts' }, [...by].map(([emoji, x]) => h('button', {
+    type: 'button',
+    class: `dm-react${x.mine ? ' mine' : ''}`,
+    'aria-label': x.mine ? `Retirer ta réaction ${emoji}` : `Réagir ${emoji}`,
+    onclick: (e) => {
+      e.stopPropagation();
+      act.react?.(m, emoji);
+    },
+  }, emoji, x.n > 1 ? h('small', null, String(x.n)) : null)));
+}
+
+function bubble(m, meId, other, act = {}) {
   const mine = m.senderId === meId;
   const parts = [];
-  if (m.video) parts.push(videoBubble(m.video));
-  if (!m.video && (m.post || !m.body)) {
-    parts.push(
-      !m.post || m.post.unavailable
-        ? h('div', { class: 'dm-post gone' }, icon('eyeOff', 'icon-sm'), 'Publication indisponible')
-        : h('a', { href: `/@${enc(m.post.author.username)}/video/${m.post.id}`, class: 'dm-post' }, m.post.image ? h('img', { src: m.post.image, alt: '' }) : h('span', { class: `dm-post-text bg-${m.post.bg || 'violet'}` }, m.post.body), h('span', { class: 'dm-post-meta' }, avatar(m.post.author, 'xs'), h('b', null, m.post.author.displayName)), h('span', { class: 'dm-post-play' }, icon('play', 'icon-sm'))),
-    );
+  if (m.deleted) {
+    parts.push(h('div', { class: 'dm-bubble dm-deleted' }, mine ? 'Tu as retiré ce message' : 'Message retiré'));
+  } else {
+    if (m.story) parts.push(storyChip(m, mine, meId, other));
+    if (m.replyTo) {
+      const q = m.replyTo;
+      const whoQ = q.senderId === meId ? 'toi' : other.displayName.split(' ')[0];
+      parts.push(h('button', { type: 'button', class: 'dm-quote', dataset: { q: String(q.id) }, onclick: () => act.jump?.(q.id) }, h('small', null, mine ? `Tu as répondu à ${whoQ}` : `A répondu à ${whoQ}`), h('span', null, quoteText(q))));
+    }
+    if (m.video) parts.push(videoBubble(m.video));
+    if (m.image) parts.push(photoBubble(m.image));
+    if (!m.video && !m.image && !m.story && (m.post || !m.body)) {
+      parts.push(
+        !m.post || m.post.unavailable
+          ? h('div', { class: 'dm-post gone' }, icon('eyeOff', 'icon-sm'), 'Publication indisponible')
+          : h('a', { href: `/@${enc(m.post.author.username)}/video/${m.post.id}`, class: 'dm-post' }, m.post.image ? h('img', { src: m.post.image, alt: '' }) : h('span', { class: `dm-post-text bg-${m.post.bg || 'violet'}` }, m.post.body), h('span', { class: 'dm-post-meta' }, avatar(m.post.author, 'xs'), h('b', null, m.post.author.displayName)), h('span', { class: 'dm-post-play' }, icon('play', 'icon-sm'))),
+      );
+    }
+    if (m.body) {
+      const big = !m.flagged && EMOJI_ONLY.test(m.body.trim());
+      const text = h('div', { class: 'dm-text' }, richText(m.body));
+      const content = m.flagged && !mine ? sensitive(text, m.flagged) : text;
+      const tr = !mine && !big && m.lang && m.lang !== myLang() ? translateLink([m.body], m.lang, { small: true, show: ([t]) => text.replaceChildren(richText(t)), hide: () => text.replaceChildren(richText(m.body)) }) : null;
+      parts.push(h('div', { class: `dm-bubble${big ? ' dm-emoji' : ''}` }, content, tr));
+    }
+    if (m.reactions?.length) parts.push(reactionsRow(m, meId, act));
   }
-  if (m.body) {
-    const text = h('div', { class: 'dm-text' }, richText(m.body));
-    const content = m.flagged && !mine ? sensitive(text, m.flagged) : text;
-    const tr = !mine && m.lang && m.lang !== myLang() ? translateLink([m.body], m.lang, { small: true, show: ([t]) => text.replaceChildren(richText(t)), hide: () => text.replaceChildren(richText(m.body)) }) : null;
-    parts.push(h('div', { class: 'dm-bubble' }, content, tr));
-  }
-  const el = h('div', { class: `dm-msg${mine ? ' mine' : ''}`, dataset: { id: m.id }, title: clock(m.createdAt) }, mine ? null : avatar(other, 'xs'), h('div', { class: 'dm-stack' }, parts));
+  const more = m.deleted ? null : h('button', { type: 'button', class: 'dm-more', 'aria-label': 'Actions sur le message', onclick: (e) => { e.stopPropagation(); act.menu?.(m); } }, icon('moreH', 'icon-sm'));
+  const hint = h('span', { class: 'dm-swipe', 'aria-hidden': 'true' }, icon('undo', 'icon-sm'));
+  const el = h('div', { class: `dm-msg${mine ? ' mine' : ''}${m.deleted ? ' is-deleted' : ''}`, dataset: { id: m.id }, title: clock(m.createdAt) }, hint, mine ? null : avatar(other, 'xs'), h('div', { class: 'dm-stack' }, parts), more);
   el.__msg = m;
-  if (!mine) {
-    el.addEventListener('contextmenu', (e) => {
-      e.preventDefault();
-      reportDialog('message', m.id, 'Signaler le message');
-    });
-  }
+  if (!m.deleted) gestures(el, m, act);
   return el;
+}
+
+// Gestes sur un message : appui long ou clic droit (menu), double toucher (❤️), glisser vers la
+// droite (répondre)
+function gestures(el, m, act) {
+  let start = null;
+  let timer = 0;
+  let lastTap = 0;
+  let dx = 0;
+  el.addEventListener('contextmenu', (e) => {
+    e.preventDefault();
+    act.menu?.(m);
+  });
+  el.addEventListener('dblclick', (e) => {
+    if (e.target.closest('video, a, .dm-react, .dm-more')) return;
+    act.react?.(m, '❤️', { only: true });
+  });
+  el.addEventListener('pointerdown', (e) => {
+    if (e.button > 0 || e.target.closest('.dm-react, .dm-more, video[controls]')) return;
+    start = { x: e.clientX, y: e.clientY, touch: e.pointerType !== 'mouse' };
+    dx = 0;
+    clearTimeout(timer);
+    if (start.touch) {
+      timer = setTimeout(() => {
+        start = null;
+        navigator.vibrate?.(8);
+        act.menu?.(m);
+      }, 480);
+    }
+  });
+  el.addEventListener('pointermove', (e) => {
+    if (!start) return;
+    const mx = e.clientX - start.x;
+    const my = e.clientY - start.y;
+    if (Math.abs(mx) > 8 || Math.abs(my) > 8) clearTimeout(timer);
+    if (!start.touch || Math.abs(my) > 24) return;
+    dx = Math.max(0, Math.min(72, mx));
+    if (dx > 6) {
+      el.style.transform = `translateX(${dx}px)`;
+      el.classList.toggle('swipe-ready', dx > 54);
+    }
+  });
+  const end = (e, cancelled = false) => {
+    clearTimeout(timer);
+    if (!start) return;
+    const wasTouch = start.touch;
+    start = null;
+    el.style.transform = '';
+    el.classList.remove('swipe-ready');
+    if (cancelled) return;
+    if (dx > 54) {
+      dx = 0;
+      act.reply?.(m);
+      return;
+    }
+    // Double toucher (téléphone) : ❤️
+    if (wasTouch && dx < 6 && !e.target.closest('video, a, button')) {
+      const now = Date.now();
+      if (now - lastTap < 320) {
+        lastTap = 0;
+        act.react?.(m, '❤️', { only: true });
+      } else {
+        lastTap = now;
+      }
+    }
+    dx = 0;
+  };
+  el.addEventListener('pointerup', (e) => end(e));
+  el.addEventListener('pointercancel', (e) => end(e, true));
 }
 
 export async function messagesView(ctx) {
@@ -164,7 +288,9 @@ export async function messagesView(ctx) {
   ctx.title = 'Messages — AURUM';
   const listHost = h('div', { class: 'dm-list' }, spinner());
   const newBtn = h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Nouveau message', onclick: () => pickUser('Nouveau message', (u) => navigate(`/messages/${enc(u.username)}`)) }, icon('pen'));
-  const side = h('aside', { class: 'dm-side' }, h('header', { class: 'page-head' }, h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Retour', onclick: () => navigate('/boite') }, icon('back')), h('h1', null, 'Messages'), newBtn), listHost);
+  const stories = storiesBar();
+  ctx.onCleanup(() => stories.destroy?.());
+  const side = h('aside', { class: 'dm-side' }, h('header', { class: 'page-head' }, h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Retour', onclick: () => navigate('/boite') }, icon('back')), h('h1', null, 'Messages'), newBtn), stories, listHost);
   const threadHost = h('section', { class: 'dm-thread' });
   const root = h('div', { class: `dm${username ? ' has-thread' : ''}` }, side, threadHost);
 
@@ -217,6 +343,8 @@ export async function messagesView(ctx) {
   let lastId = 0;
   let firstId = null;
   let seenUpTo = data.seenUpTo;
+  let syncAt = data.now || Date.now(); // repère du serveur : messages modifiés depuis (relecture régulière)
+  const act = {};
   const appendMsg = (m) => {
     if (msgs.querySelector(`[data-id="${m.id}"]`)) return;
     const day = dayLabel(m.createdAt);
@@ -224,7 +352,7 @@ export async function messagesView(ctx) {
       msgs.append(h('div', { class: 'dm-day' }, day));
       lastDay = day;
     }
-    msgs.append(bubble(m, meId, other));
+    msgs.append(bubble(m, meId, other, act));
     lastId = Math.max(lastId, m.id);
   };
   // Page plus ancienne : on reconstruit depuis le début (séparateurs de jour justes)
@@ -240,6 +368,16 @@ export async function messagesView(ctx) {
   const paintSeen = () => {
     const last = [...msgs.querySelectorAll('.dm-msg')].pop();
     seenEl.hidden = !last || !last.classList.contains('mine') || Number(last.dataset.id) > seenUpTo;
+  };
+  // Message modifié (réaction, retrait pour tous) : sa bulle est refaite sur place
+  const replaceMsg = (m) => {
+    const el = msgs.querySelector(`.dm-msg[data-id="${m.id}"]`);
+    if (!el) return;
+    el.replaceWith(bubble(m, meId, other, act));
+    if (m.deleted) {
+      for (const q of msgs.querySelectorAll(`.dm-quote[data-q="${m.id}"] span`)) q.textContent = 'Message retiré';
+      if (replyingTo?.id === m.id) setReply(null);
+    }
   };
   for (const m of data.messages) appendMsg(m);
   firstId = data.messages[0]?.id || null;
@@ -271,6 +409,29 @@ export async function messagesView(ctx) {
   const send = h('button', { type: 'submit', class: 'dm-send', 'aria-label': 'Envoyer', disabled: true, onpointerdown: (e) => e.preventDefault() }, icon('send'));
   const emojis = h('div', { class: 'dm-emojis', hidden: true }, ['😂', '😍', '🔥', '👍', '🙏', '😮', '😢', '🥳', '❤️', '👀', '💯', '✨'].map((e) => h('button', { type: 'button', onclick: () => { input.value += e; input.dispatchEvent(new Event('input')); input.focus(); } }, e)));
   const emojiBtn = h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Émojis', onclick: () => emojis.toggleAttribute('hidden') }, icon('smile'));
+  // Réponse à un message précis : rappel au-dessus de la saisie
+  let replyingTo = null;
+  const replyBar = h('div', { class: 'dm-replying', hidden: true });
+  function setReply(m) {
+    replyingTo = m;
+    replyBar.hidden = !m;
+    if (!m) return replyBar.replaceChildren();
+    const whoR = m.senderId === meId ? 'toi-même' : other.displayName.split(' ')[0];
+    const snippet = m.video ? '🎥 Vidéo' : m.image ? '📷 Photo' : m.body || 'Publication partagée';
+    replyBar.replaceChildren(
+      h('span', { class: 'dm-replying-text' }, h('small', null, `Réponse à ${whoR}`), h('b', null, snippet)),
+      h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Annuler la réponse', onclick: () => setReply(null) }, icon('x', 'icon-sm')),
+    );
+    input.focus();
+  }
+  // Photo : choisie dans la galerie ou prise sur le moment, envoyée en bonne qualité
+  const photoInput = h('input', { type: 'file', accept: 'image/*', multiple: true, hidden: true });
+  const photoBtn = h('button', { type: 'button', class: 'icon-btn dm-photo-btn', 'aria-label': 'Envoyer une photo', title: 'Envoyer une photo', onclick: () => photoInput.click() }, icon('photo'));
+  photoInput.addEventListener('change', () => {
+    const files = [...(photoInput.files || [])].slice(0, 6);
+    photoInput.value = '';
+    for (const f of files) sendPhoto(f);
+  });
   // Vidéo : filmer ou choisir dans la galerie (le téléphone propose les deux), envoyée telle quelle
   const fileInput = h('input', { type: 'file', accept: 'video/*', hidden: true });
   const videoBtn = h('button', { type: 'button', class: 'icon-btn dm-video-btn', 'aria-label': 'Envoyer une vidéo', title: 'Envoyer une vidéo', onclick: () => fileInput.click() }, icon('camera'));
@@ -301,8 +462,9 @@ export async function messagesView(ctx) {
       if (!body) return;
       send.disabled = true;
       try {
-        const { message, streak, celebration } = await api.post(`/api/conversations/${enc(username)}`, { body });
+        const { message, streak, celebration } = await api.post(`/api/conversations/${enc(username)}`, { body, replyTo: replyingTo?.id || undefined });
         updateStreak(streak, celebration);
+        setReply(null);
         input.value = '';
         input.dispatchEvent(new Event('input'));
         emojis.hidden = true;
@@ -316,7 +478,7 @@ export async function messagesView(ctx) {
       }
       input.focus();
     },
-  }, videoBtn, emojiBtn, input, send, fileInput);
+  }, videoBtn, photoBtn, emojiBtn, input, send, fileInput, photoInput);
 
   const blockedByMe = data.blockedByMe ?? data.blocked;
   const blocked = data.blocked || data.refused;
@@ -375,6 +537,8 @@ export async function messagesView(ctx) {
   };
   function sendVideo(file) {
     if (!isVideoFile(file)) return toast('Choisis une vidéo.', 'error');
+    const replyTo = replyingTo?.id || null;
+    setReply(null);
     const p = pendingBubble();
     msgs.append(p.el);
     toBottom();
@@ -390,7 +554,7 @@ export async function messagesView(ctx) {
         }
         const video = await uploadVideo(file, info, (step, f) => p.state(step === 'prepare' ? 'Préparation…' : `Envoi ${Math.min(99, Math.round((f || 0) * 100))} %`, step === 'prepare' ? 0 : f), memo);
         p.state('Envoi…', 1);
-        const { message, streak, celebration } = await api.post(`/api/conversations/${enc(username)}`, { videoId: video.id });
+        const { message, streak, celebration } = await api.post(`/api/conversations/${enc(username)}`, { videoId: video.id, replyTo: replyTo || undefined });
         p.el.remove();
         appendMsg(message);
         paintSeen();
@@ -406,6 +570,97 @@ export async function messagesView(ctx) {
     };
     attempt();
   }
+  function sendPhoto(file) {
+    if (!String(file.type || '').startsWith('image/') && !/\.(jpe?g|png|webp|gif|heic|heif)$/i.test(file.name || '')) return toast('Choisis une photo.', 'error');
+    const replyTo = replyingTo?.id || null;
+    setReply(null);
+    const p = pendingBubble();
+    const local = URL.createObjectURL(file);
+    let ratio = null;
+    const probe = new Image();
+    probe.onload = () => {
+      ratio = probe.naturalWidth && probe.naturalHeight ? probe.naturalWidth / probe.naturalHeight : null;
+      p.poster(local, ratio);
+    };
+    probe.src = local;
+    p.el.classList.add('is-photo');
+    msgs.append(p.el);
+    toBottom();
+    let url = null;
+    const attempt = async () => {
+      try {
+        p.state('Envoi…', 0.15);
+        if (!url) {
+          const fd = new FormData();
+          fd.append('image', await shrinkImage(file, 2048, 0.9), 'photo.jpg');
+          p.state('Envoi…', 0.5);
+          url = (await api.post('/api/media', fd)).url;
+        }
+        p.state('Envoi…', 0.9);
+        const { message, streak, celebration } = await api.post(`/api/conversations/${enc(username)}`, { image: url, ratio: ratio || undefined, replyTo: replyTo || undefined });
+        p.el.remove();
+        URL.revokeObjectURL(local);
+        appendMsg(message);
+        paintSeen();
+        toBottom();
+        loadList();
+        updateStreak(streak, celebration);
+      } catch (err) {
+        p.failed(err.status === 0 ? 'Connexion perdue' : err.message || 'Envoi impossible', attempt);
+      }
+    };
+    attempt();
+  }
+
+  // Actions sur un message : réagir, répondre, copier, retirer pour tous, signaler
+  const itemBtn = (ic, label, fn, danger) => h('button', { type: 'button', class: `opt-item${danger ? ' danger' : ''}`, onclick: () => { closeSheet(); fn(); } }, h('span', { class: 'opt-ic' }, icon(ic)), label);
+  act.reply = (m) => {
+    if (blocked) return;
+    setReply(m);
+  };
+  act.jump = (id) => {
+    const el = msgs.querySelector(`.dm-msg[data-id="${id}"]`);
+    if (!el) return toast('Ce message est plus haut dans la conversation.');
+    el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    el.classList.remove('flash');
+    void el.offsetWidth;
+    el.classList.add('flash');
+  };
+  act.react = async (m, emoji, { only = false } = {}) => {
+    if (blocked || m.deleted) return;
+    const mineNow = m.reactions?.find((r) => r.userId === meId)?.emoji;
+    if (only && mineNow === emoji) return; // double toucher : ajoute ❤️, ne le retire pas
+    try {
+      const { message } = mineNow === emoji ? await api.del(`/api/messages/${m.id}/react`) : await api.post(`/api/messages/${m.id}/react`, { emoji });
+      replaceMsg(message);
+    } catch (err) {
+      toast(err.message, 'error');
+    }
+  };
+  act.menu = (m) => {
+    if (m.deleted) return;
+    const mine = m.senderId === meId;
+    const current = m.reactions?.find((r) => r.userId === meId)?.emoji;
+    const picker = blocked ? null : h('div', { class: 'dm-react-pick', role: 'group', 'aria-label': 'Réagir' }, REACTIONS.map((e) => h('button', { type: 'button', class: e === current ? 'on' : '', 'aria-label': e === current ? `Retirer ${e}` : `Réagir ${e}`, onclick: () => { closeSheet(); act.react(m, e); } }, e)));
+    const items = [
+      blocked ? null : itemBtn('undo', 'Répondre', () => act.reply(m)),
+      m.body ? itemBtn('copy', 'Copier le texte', () => navigator.clipboard?.writeText(m.body).then(() => toast('Texte copié')).catch(() => toast('Copie impossible', 'error'))) : null,
+      mine
+        ? itemBtn('trash', 'Retirer pour tout le monde', async () => {
+            if (!(await confirmDialog('Retirer ce message ?', `Il disparaît aussi chez ${other.displayName}. Il restera la mention « Message retiré ».`, 'Retirer'))) return;
+            try {
+              const { message } = await api.del(`/api/messages/${m.id}`);
+              replaceMsg(message);
+              loadList();
+            } catch (err) {
+              toast(err.message, 'error');
+            }
+          }, true)
+        : itemBtn('flag', 'Signaler', () => reportDialog('message', m.id, 'Signaler le message'), true),
+    ].filter(Boolean);
+    openSheet({ title: mine ? 'Ton message' : `Message de ${other.displayName.split(' ')[0]}`, body: h('div', { class: 'dm-actions' }, picker, h('div', { class: 'opt-list' }, items)) });
+  };
+
   const name = other.displayName.split(' ')[0];
   const openFlame = () => openSheet({ title: 'Votre flamme', body: flameSheet(data.streak, name) });
   const hhmm = (ms) => new Date(ms).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
@@ -461,15 +716,17 @@ export async function messagesView(ctx) {
     h('header', { class: 'dm-head' }, h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Retour', onclick: () => navigate('/messages') }, icon('back')), who, optBtn),
     hintHost,
     scroller,
-    blocked ? h('p', { class: 'dm-blocked' }, blockedByMe ? 'Tu as bloqué ce compte. Débloque-le (menu ⋯) pour vous écrire.' : data.blocked ? 'Tu ne peux pas répondre à cette conversation.' : data.refused) : h('div', { class: 'dm-compose' }, emojis, form),
+    blocked ? h('p', { class: 'dm-blocked' }, blockedByMe ? 'Tu as bloqué ce compte. Débloque-le (menu ⋯) pour vous écrire.' : data.blocked ? 'Tu ne peux pas répondre à cette conversation.' : data.refused) : h('div', { class: 'dm-compose' }, replyBar, emojis, form),
   );
 
   // Temps réel : messages, « Vu », « écrit… » ; sur Vercel, relecture toutes les 3 secondes
   const fetchNew = async () => {
-    const d = await api.get(`/api/conversations/${enc(username)}?after=${lastId}`).catch(() => null);
+    const d = await api.get(`/api/conversations/${enc(username)}?after=${lastId}&since=${syncAt}`).catch(() => null);
     if (!d) return;
+    if (d.now) syncAt = d.now;
     const atBottom = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 80;
     for (const m of d.messages) appendMsg(m);
+    for (const m of d.changed || []) replaceMsg(m);
     // Un message de l'autre personne arrive dans la conversation ouverte : petite bulle sonore
     if (d.messages.some((m) => m.senderId === other.id)) playNotifSound('soft');
     seenUpTo = d.seenUpTo;
@@ -488,6 +745,12 @@ export async function messagesView(ctx) {
       // Sans détail (rafraîchissement régulier) : on relit la discussion par précaution
       if (!message || message.senderId === other.id || message.recipientId === other.id) fetchNew();
       loadList();
+    }),
+    store.on('rt:msgupdate', ({ message }) => {
+      if (message && (message.senderId === other.id || message.recipientId === other.id)) {
+        replaceMsg(message);
+        if (message.deleted) loadList();
+      }
     }),
     store.on('rt:read', ({ by }) => {
       if (by !== other.id) return;

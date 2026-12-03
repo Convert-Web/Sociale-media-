@@ -8,15 +8,23 @@ const { authorOf, counters, pushCounters, isBlocked, areFriends, flaggedLabels, 
 const { moderate, autoReport } = require('../contentFilter');
 const { sendPush } = require('../push');
 const { attachVideo } = require('./videos');
+const { visibleStory } = require('./stories');
 const V = require('../videos');
+const { deleteUpload } = require('../uploads');
 const { celebrate } = require('../flames');
 
 const HIDDEN = 'Message masqué : contenu potentiellement offensant';
+// Réactions possibles à un message (une par personne)
+const REACTIONS = ['❤️', '😂', '😮', '😢', '😡', '👍', '🔥', '🙏'];
+// Photo envoyée en message : servie aux deux personnes seulement (/media/dm/m/…)
+const dmImageUrl = (messageId, path) => `/media/dm/m/${messageId}.${String(path).split('.').pop()}`;
+const placeholders = (list) => list.map(() => '?').join(',');
 
 module.exports = function messageRoutes(ctx) {
   const r = express.Router();
   const { db } = ctx;
-  r.use(['/conversations', '/counters', '/stream', '/share'], requireAuth);
+  r.use(['/conversations', '/counters', '/stream', '/share', '/messages'], requireAuth);
+  r.use('/stories/:id/reply', requireAuth);
 
   // Aperçus des vidéos partagées dans une liste de messages
   async function previews(rows, viewer) {
@@ -49,19 +57,97 @@ module.exports = function messageRoutes(ctx) {
     return map;
   }
 
-  const serializeMessage = (m, posts, videos) => ({
-    id: m.id,
-    body: m.body,
-    lang: detectLang(m.body),
-    createdAt: m.created_at,
-    senderId: m.sender_id,
-    recipientId: m.recipient_id,
-    readAt: m.read_at,
-    post: m.post_id ? posts?.get(m.post_id) || { id: m.post_id, unavailable: true } : null,
-    video: m.video_id ? videos?.get(m.video_id) || { unavailable: true } : null,
-    // Filtre automatique : message masqué chez le destinataire derrière un avertissement
-    flagged: flaggedLabels(m.flagged),
-  });
+  // Stories auxquelles des messages répondent : miniature tant que la story est en ligne
+  async function storyInfos(rows) {
+    const ids = [...new Set(rows.map((m) => m.story_id).filter(Boolean))];
+    const map = new Map();
+    if (!ids.length) return map;
+    const now = Date.now();
+    for (const s of await db.all(`SELECT id, user_id, media, video_id, expires_at FROM stories WHERE id IN (${placeholders(ids)})`, ...ids)) {
+      map.set(s.id, s.expires_at > now ? { id: s.id, ownerId: s.user_id, image: s.media || null, video: Boolean(s.video_id) } : { id: s.id, ownerId: s.user_id, expired: true });
+    }
+    return map;
+  }
+
+  // Messages cités (réponse à un message) : un extrait, ou « message retiré »
+  async function quotes(rows, viewerId) {
+    const ids = [...new Set(rows.map((m) => m.reply_to).filter(Boolean))];
+    const map = new Map();
+    if (!ids.length) return map;
+    for (const q of await db.all(`SELECT id, sender_id, body, flagged, post_id, video_id, image, story_id, deleted_at FROM messages WHERE id IN (${placeholders(ids)})`, ...ids)) {
+      const kind = q.deleted_at ? 'deleted' : q.video_id ? 'video' : q.image ? 'photo' : q.post_id && !q.body ? 'post' : 'text';
+      map.set(q.id, {
+        id: q.id,
+        senderId: q.sender_id,
+        kind,
+        body: q.deleted_at ? '' : q.flagged && q.sender_id !== viewerId ? HIDDEN : String(q.body || '').slice(0, 160),
+      });
+    }
+    return map;
+  }
+
+  async function reactionsFor(rows) {
+    const ids = rows.map((m) => m.id);
+    const map = new Map();
+    if (!ids.length) return map;
+    for (const x of await db.all(`SELECT message_id, user_id, emoji FROM message_reactions WHERE message_id IN (${placeholders(ids)}) ORDER BY created_at`, ...ids)) {
+      if (!map.has(x.message_id)) map.set(x.message_id, []);
+      map.get(x.message_id).push({ userId: x.user_id, emoji: x.emoji });
+    }
+    return map;
+  }
+
+  const serializeMessage = (m, extra = {}) => {
+    const gone = Boolean(m.deleted_at);
+    return {
+      id: m.id,
+      body: gone ? '' : m.body,
+      lang: gone ? null : detectLang(m.body),
+      createdAt: m.created_at,
+      senderId: m.sender_id,
+      recipientId: m.recipient_id,
+      readAt: m.read_at,
+      // Retiré pour tout le monde par son auteur : plus rien du contenu
+      deleted: gone,
+      post: !gone && m.post_id ? extra.posts?.get(m.post_id) || { id: m.post_id, unavailable: true } : null,
+      video: !gone && m.video_id ? extra.videos?.get(m.video_id) || { unavailable: true } : null,
+      image: !gone && m.image ? { url: dmImageUrl(m.id, m.image), ratio: m.image_ratio || null } : null,
+      story: !gone && m.story_id ? extra.stories?.get(m.story_id) || { id: m.story_id, expired: true } : null,
+      replyTo: !gone && m.reply_to ? extra.quotes?.get(m.reply_to) || { id: m.reply_to, kind: 'deleted', body: '' } : null,
+      reactions: gone ? [] : extra.reactions?.get(m.id) || [],
+      // Filtre automatique : message masqué chez le destinataire derrière un avertissement
+      flagged: gone ? null : flaggedLabels(m.flagged),
+    };
+  };
+
+  // Messages prêts à envoyer à l'application (aperçus, vidéos, stories, citations, réactions)
+  async function hydrate(rows, viewer) {
+    const extra = {
+      posts: await previews(rows, viewer),
+      videos: await videoInfos(rows),
+      stories: await storyInfos(rows),
+      quotes: await quotes(rows, viewer.id),
+      reactions: await reactionsFor(rows),
+    };
+    return rows.map((m) => serializeMessage(m, extra));
+  }
+
+  // Message d'une conversation dont ce compte fait partie (sinon 404)
+  async function ownMessage(req) {
+    const id = intParam(req.params.id);
+    const m = id && (await db.get('SELECT * FROM messages WHERE id = ? AND (sender_id = ? OR recipient_id = ?)', id, req.user.id, req.user.id));
+    if (!m) fail(404, 'Ce message n’existe plus.');
+    return m;
+  }
+
+  // Réaction ou retrait : les deux personnes voient le message à jour (temps réel, ou relecture)
+  async function broadcastUpdate(m, viewer) {
+    const row = await db.get('SELECT * FROM messages WHERE id = ?', m.id);
+    const [message] = await hydrate([row], viewer);
+    ctx.hub.send(m.sender_id, 'msgupdate', { message });
+    ctx.hub.send(m.recipient_id, 'msgupdate', { message });
+    return message;
+  }
 
   const findUser = async (username) => {
     const u = typeof username === 'string' && (await db.get('SELECT * FROM users WHERE username = ? AND banned_at IS NULL AND is_bot = 0', username));
@@ -79,27 +165,40 @@ module.exports = function messageRoutes(ctx) {
     return null;
   }
 
-  async function send(req, other, body, postId, videoId = null) {
+  // Envoi d'un message : texte, publication partagée, vidéo, photo, réponse à une story ou à un message
+  async function send(req, other, { body = '', postId = null, videoId = null, image = null, imageRatio = null, storyId = null, replyTo = null } = {}) {
     if (other.id === req.user.id) fail(400, 'Tu ne peux pas t’écrire à toi-même.');
     const refused = await canMessage(req.user, other);
     if (refused) fail(403, refused, 'DM_REFUSED');
     await throttle(ctx, req.user, 'message');
     const flagged = body ? moderate(body) : null;
     const { lastInsertRowid } = await db.run(
-      'INSERT INTO messages (sender_id, recipient_id, body, flagged, post_id, video_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
-      req.user.id, other.id, body, flagged, postId, videoId, Date.now(),
+      `INSERT INTO messages (sender_id, recipient_id, body, flagged, post_id, video_id, image, image_ratio, story_id, reply_to, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      req.user.id, other.id, body, flagged, postId, videoId, image, imageRatio, storyId, replyTo, Date.now(),
     );
     await autoReport(ctx, 'message', lastInsertRowid, flagged);
     const row = await db.get('SELECT * FROM messages WHERE id = ?', lastInsertRowid);
-    const message = serializeMessage(row, await previews([row], req.user), await videoInfos([row]));
+    const [message] = await hydrate([row], req.user);
     const from = authorOf({ ...req.user, user_id: req.user.id });
     ctx.hub.send(other.id, 'message', { message, from });
     ctx.hub.send(req.user.id, 'message', { message, from, echo: true });
     await pushCounters(ctx, other.id);
     if (prefs(other).messages) {
+      const clip = (t) => (t.length > 140 ? `${t.slice(0, 137)}…` : t);
       await sendPush(ctx, other.id, {
         title: req.user.display_name,
-        body: flagged ? HIDDEN : videoId && !body ? 't’a envoyé une vidéo 🎥' : postId && !body ? 'a partagé une publication avec toi' : body.length > 140 ? `${body.slice(0, 137)}…` : body,
+        body: flagged
+          ? HIDDEN
+          : storyId
+            ? clip(`a répondu à ta story : ${body}`)
+            : videoId && !body
+              ? 't’a envoyé une vidéo 🎥'
+              : image && !body
+                ? 't’a envoyé une photo 📷'
+                : postId && !body
+                  ? 'a partagé une publication avec toi'
+                  : clip(body),
         icon: absoluteUrl(ctx, req.user.avatar),
         url: `/messages/${req.user.username}`,
         // Les messages d'une même personne se regroupent (« 3 nouveaux messages », voir sw.js)
@@ -122,7 +221,7 @@ module.exports = function messageRoutes(ctx) {
          GROUP BY other_id
        )
        SELECT conv.other_id AS user_id, u.username, u.display_name, u.avatar, u.verified_at,
-              m.body, m.created_at, m.sender_id, m.flagged, m.post_id, m.video_id, m.read_at,
+              m.body, m.created_at, m.sender_id, m.flagged, m.post_id, m.video_id, m.image, m.story_id, m.deleted_at, m.read_at,
               (SELECT COUNT(*) FROM messages x WHERE x.sender_id = conv.other_id AND x.recipient_id = ? AND x.read_at IS NULL) AS unread
        FROM conv
        JOIN messages m ON m.id = conv.last_id
@@ -139,12 +238,15 @@ module.exports = function messageRoutes(ctx) {
         streak: streaks.get(row.user_id) || null,
         lastMessage: {
           // Publication partagée sans texte : le client écrit « Tu as partagé… » ou « A partagé… »
-          body: row.flagged && row.sender_id !== me ? HIDDEN : row.body || '',
+          body: row.deleted_at ? '' : row.flagged && row.sender_id !== me ? HIDDEN : row.body || '',
           createdAt: row.created_at,
           fromMe: row.sender_id === me,
           seen: Boolean(row.read_at),
-          post: Boolean(row.post_id),
-          video: Boolean(row.video_id),
+          post: !row.deleted_at && Boolean(row.post_id),
+          video: !row.deleted_at && Boolean(row.video_id),
+          image: !row.deleted_at && Boolean(row.image),
+          story: !row.deleted_at && Boolean(row.story_id),
+          deleted: Boolean(row.deleted_at),
         },
         unread: row.unread,
       })),
@@ -157,6 +259,7 @@ module.exports = function messageRoutes(ctx) {
     await touchPresence(ctx, me);
     const before = intParam(req.query.before);
     const after = intParam(req.query.after);
+    const since = intParam(req.query.since);
     const limit = 50;
     // « after » : uniquement les messages arrivés depuis (rafraîchissement régulier)
     const rows = after
@@ -177,9 +280,15 @@ module.exports = function messageRoutes(ctx) {
       await pushCounters(ctx, me);
       ctx.hub.send(other.id, 'read', { by: me });
     }
-    const { seen } = await db.get('SELECT COALESCE(MAX(id), 0) AS seen FROM messages WHERE sender_id = ? AND recipient_id = ? AND read_at IS NOT NULL', me, other.id);
-    const posts = await previews(rows, req.user);
-    const videos = await videoInfos(rows);
+    const { seen } = await db.get('SELECT COALESCE(MAX(id), 0) AS seen FROM messages WHERE sender_id = ? AND recipient_id = ? AND read_at IS NOT NULL AND deleted_at IS NULL', me, other.id);
+    // Messages déjà affichés qui ont changé depuis (réaction, retrait pour tous)
+    const changedRows = since
+      ? await db.all(
+          `SELECT * FROM messages WHERE ((sender_id = ? AND recipient_id = ?) OR (sender_id = ? AND recipient_id = ?)) AND updated_at > ?
+           ORDER BY updated_at ASC LIMIT 200`,
+          me, other.id, other.id, me, since,
+        )
+      : [];
     // En tête d'une conversation : qui est la personne (abonnés, relation)
     const rel = before || after
       ? null
@@ -203,7 +312,9 @@ module.exports = function messageRoutes(ctx) {
         online,
         ...(rel ? { followers: rel.followers, isFollowing: !!rel.following, followsMe: !!rel.followed_by } : {}),
       },
-      messages: rows.reverse().map((m) => serializeMessage(m, posts, videos)),
+      messages: await hydrate(rows.reverse(), req.user),
+      changed: since ? await hydrate(changedRows, req.user) : undefined,
+      now: Date.now(),
       hasMore: !after && rows.length === limit,
       seenUpTo: seen,
       // Sans connexion permanente, « écrit… » arrive avec la relecture régulière
@@ -234,8 +345,35 @@ module.exports = function messageRoutes(ctx) {
       if (!video) fail(400, 'La vidéo n’a pas été entièrement envoyée. Réessaie.');
       videoId = video.id;
     }
-    if (!body && !postId && !videoId) fail(400, 'Écris un message.');
-    const message = await send(req, other, body, postId, videoId);
+    // Photo envoyée d'abord (/api/media) : réservée ensuite à cette conversation
+    let image = null;
+    let imageRatio = null;
+    if (req.body?.image) {
+      if (postId || videoId) fail(400, 'Une photo ou une vidéo à la fois.');
+      const m = typeof req.body.image === 'string' && /^\/media\/([a-f0-9]{32})\.(jpg|png|gif|webp)$/.exec(req.body.image);
+      const row = m && (await db.get('SELECT id, owner_id FROM media WHERE id = ?', m[1]));
+      if (!row || row.owner_id !== req.user.id) fail(400, 'La photo n’a pas été entièrement envoyée. Réessaie.');
+      image = req.body.image;
+      const ratio = Number(req.body.ratio);
+      imageRatio = Number.isFinite(ratio) && ratio > 0.2 && ratio < 5 ? Math.round(ratio * 1000) / 1000 : null;
+    }
+    // Réponse à un message précis de cette conversation
+    let replyTo = null;
+    if (req.body?.replyTo) {
+      const q = await db.get(
+        'SELECT id FROM messages WHERE id = ? AND deleted_at IS NULL AND ((sender_id = ? AND recipient_id = ?) OR (sender_id = ? AND recipient_id = ?))',
+        intParam(req.body.replyTo), req.user.id, other.id, other.id, req.user.id,
+      );
+      if (!q) fail(400, 'Ce message n’existe plus.');
+      replyTo = q.id;
+    }
+    if (!body && !postId && !videoId && !image) fail(400, 'Écris un message.');
+    const message = await send(req, other, { body, postId, videoId, image, imageRatio, replyTo });
+    if (image) {
+      const id = image.split('/').pop().split('.')[0];
+      await db.run('UPDATE media SET owner_id = NULL, private = 1 WHERE id = ?', id);
+      ctx.mediaCache?.delete(id);
+    }
     // Flamme à jour (une vidéo peut la booster ou la rallumer) : affichée aussitôt, avec les félicitations
     const streak = (await streaksFor(ctx, req.user.id, [other.id])).get(other.id) || null;
     const celebration = streak ? await celebrate(ctx, req.user.id, other.id, streak) : null;
@@ -259,6 +397,66 @@ module.exports = function messageRoutes(ctx) {
     res.json({ ok: true });
   });
 
+  // Réagir à un message (une réaction par personne ; la même une seconde fois la retire)
+  r.post('/messages/:id/react', async (req, res) => {
+    const m = await ownMessage(req);
+    if (m.deleted_at) fail(400, 'Ce message a été retiré.');
+    const emoji = typeof req.body?.emoji === 'string' ? req.body.emoji : '';
+    if (!REACTIONS.includes(emoji)) fail(400, 'Réaction inconnue.');
+    const otherId = m.sender_id === req.user.id ? m.recipient_id : m.sender_id;
+    if (await isBlocked(ctx, req.user.id, otherId)) fail(403, 'Tu ne peux plus réagir dans cette conversation.');
+    const now = Date.now();
+    await db.run(
+      `INSERT INTO message_reactions (message_id, user_id, emoji, created_at) VALUES (?, ?, ?, ?)
+       ON CONFLICT(message_id, user_id) DO UPDATE SET emoji = excluded.emoji, created_at = excluded.created_at`,
+      m.id, req.user.id, emoji, now,
+    );
+    await db.run('UPDATE messages SET updated_at = ? WHERE id = ?', now, m.id);
+    res.json({ message: await broadcastUpdate(m, req.user) });
+  });
+
+  r.delete('/messages/:id/react', async (req, res) => {
+    const m = await ownMessage(req);
+    const { changes } = await db.run('DELETE FROM message_reactions WHERE message_id = ? AND user_id = ?', m.id, req.user.id);
+    if (changes) await db.run('UPDATE messages SET updated_at = ? WHERE id = ?', Date.now(), m.id);
+    res.json({ message: changes ? await broadcastUpdate(m, req.user) : (await hydrate([m], req.user))[0] });
+  });
+
+  // Retirer pour tout le monde (son propre message) : le contenu est effacé, il reste « Message retiré »
+  r.delete('/messages/:id', async (req, res) => {
+    const m = await ownMessage(req);
+    if (m.sender_id !== req.user.id) fail(403, 'Tu ne peux retirer que tes propres messages.');
+    if (!m.deleted_at) {
+      const now = Date.now();
+      await db.run(
+        `UPDATE messages SET deleted_at = ?, updated_at = ?, body = '', flagged = NULL, post_id = NULL, video_id = NULL, image = NULL,
+           image_ratio = NULL, story_id = NULL, reply_to = NULL, read_at = COALESCE(read_at, ?) WHERE id = ?`,
+        now, now, now, m.id,
+      );
+      await db.run('DELETE FROM message_reactions WHERE message_id = ?', m.id);
+      if (m.video_id) await V.removeVideo(ctx, m.video_id);
+      if (m.image) deleteUpload(ctx, m.image);
+      await pushCounters(ctx, m.recipient_id);
+    }
+    res.json({ message: await broadcastUpdate(m, req.user) });
+  });
+
+  // Répondre à une story (texte ou réaction) : le message part dans la conversation avec l'auteur,
+  // avec la miniature de la story ; il compte pour la flamme comme tout message
+  r.post('/stories/:id/reply', async (req, res) => {
+    const story = await visibleStory(ctx, req.user.id, req.params.id);
+    if (!story) fail(404, 'Cette story n’est plus disponible.');
+    if (story.user_id === req.user.id) fail(400, 'Tu ne peux pas répondre à ta propre story.');
+    const other = await db.get('SELECT * FROM users WHERE id = ? AND banned_at IS NULL AND is_bot = 0', story.user_id);
+    if (!other) fail(404, 'Ce compte est introuvable.');
+    const body = text(req.body?.body, { field: 'Message', max: 2000 });
+    if (!body) fail(400, 'Écris un message.');
+    const message = await send(req, other, { body, storyId: story.id });
+    const streak = (await streaksFor(ctx, req.user.id, [other.id])).get(other.id) || null;
+    const celebration = streak ? await celebrate(ctx, req.user.id, other.id, streak) : null;
+    res.status(201).json({ message, streak, celebration, to: authorOf({ ...other, user_id: other.id }) });
+  });
+
   // Partager une vidéo en message à plusieurs personnes
   r.post('/share/dm', async (req, res) => {
     const p = await getPost(ctx, intParam(req.body?.postId), req.user, { admin: false });
@@ -271,7 +469,7 @@ module.exports = function messageRoutes(ctx) {
     for (const name of names) {
       try {
         const other = await findUser(name);
-        await send(req, other, body, p.id);
+        await send(req, other, { body, postId: p.id });
         sent.push(name);
       } catch (err) {
         errors.push({ username: name, error: err.message });
