@@ -58,12 +58,18 @@ function ensure() {
   const back = h('button', { class: 'player-btn', 'aria-label': 'Reculer de 15 secondes', onclick: () => seekBy(-15) }, icon('rewind'));
   const fwd = h('button', { class: 'player-btn', 'aria-label': 'Avancer de 30 secondes', onclick: () => seekBy(30) }, icon('forward'));
   const close = h('button', { class: 'player-btn player-close', 'aria-label': 'Fermer le lecteur', onclick: stop }, icon('x'));
-  const track = h('div', { class: 'player-progress', role: 'slider', 'aria-label': 'Position', tabindex: '0' }, progress);
+  const track = h('div', { class: 'player-progress', role: 'slider', 'aria-label': 'Position', tabindex: '0', 'aria-valuemin': '0', 'aria-valuemax': '0', 'aria-valuenow': '0' }, progress);
   playBtn.addEventListener('click', toggle);
   track.addEventListener('click', (e) => {
     if (!audio.duration) return;
     const r = track.getBoundingClientRect();
     audio.currentTime = ((e.clientX - r.left) / r.width) * audio.duration;
+  });
+  track.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+      e.preventDefault();
+      seekBy(e.key === 'ArrowLeft' ? -15 : 30);
+    }
   });
   bar = h(
     'div',
@@ -77,6 +83,9 @@ function ensure() {
     if (!current) return;
     const pct = audio.duration ? (audio.currentTime / audio.duration) * 100 : 0;
     progress.style.width = `${pct}%`;
+    track.setAttribute('aria-valuemax', String(Math.round(audio.duration || 0)));
+    track.setAttribute('aria-valuenow', String(Math.round(audio.currentTime || 0)));
+    track.setAttribute('aria-valuetext', audio.duration ? `${fmtTime(audio.currentTime)} sur ${fmtTime(audio.duration)}` : '0:00');
     timeEl.textContent = audio.duration ? ` · ${fmtTime(audio.currentTime)} / ${fmtTime(audio.duration)}` : '';
     playBtn.replaceChildren(icon(audio.paused ? 'play' : 'pause'));
     playBtn.setAttribute('aria-label', audio.paused ? 'Lecture' : 'Pause');

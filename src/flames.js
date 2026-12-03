@@ -13,6 +13,8 @@
 
 const PARIS_DAY = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Paris', year: 'numeric', month: '2-digit', day: '2-digit' });
 const dayOf = (ms) => PARIS_DAY.format(new Date(ms)); // « 2026-12-02 »
+const PARIS_HOUR = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Paris', hour: '2-digit', hourCycle: 'h23' });
+const parisHour = (ms) => Number(PARIS_HOUR.format(new Date(ms))); // 0 à 23
 const shift = (d, n) => {
   const [y, m, dd] = d.split('-').map(Number);
   return new Date(Date.UTC(y, m - 1, dd + n)).toISOString().slice(0, 10);
@@ -259,4 +261,4 @@ async function reminders(ctx, now = Date.now()) {
   return sent;
 }
 
-module.exports = { LEVELS, QUICK_MS, REVIVE_GAP, dayOf, levelOf, flamesFor, celebrate, reminders };
+module.exports = { LEVELS, QUICK_MS, REVIVE_GAP, dayOf, parisHour, levelOf, flamesFor, celebrate, reminders };

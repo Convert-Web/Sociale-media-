@@ -251,6 +251,15 @@ CREATE TABLE IF NOT EXISTS video_views (
 CREATE INDEX IF NOT EXISTS idx_video_views_user ON video_views(user_id);
 
 -- Lectures par jour et par vidéo (statistiques des créateurs)
+-- Partages : un par personne et par publication (le compteur ne se gonfle pas en boucle)
+CREATE TABLE IF NOT EXISTS post_shares (
+  post_id     INTEGER NOT NULL,
+  user_id     INTEGER NOT NULL,
+  created_at  INTEGER NOT NULL,
+  PRIMARY KEY (post_id, user_id)
+);
+CREATE INDEX IF NOT EXISTS idx_post_shares_user ON post_shares(user_id);
+
 CREATE TABLE IF NOT EXISTS view_days (
   post_id   INTEGER NOT NULL,
   day       TEXT NOT NULL,
@@ -571,6 +580,9 @@ const COLUMNS = [
   ['payments', 'coins', 'INTEGER NOT NULL DEFAULT 0'],
   // Photos : compte qui les a envoyées (publication en plusieurs fois)
   ['media', 'owner_id', 'INTEGER'],
+  // Vues : dernière lecture comptée et dernier temps regardé relevé (compteurs non gonflables)
+  ['video_views', 'last_play_at', 'INTEGER'],
+  ['video_views', 'last_watch_at', 'INTEGER'],
 ];
 
 async function migrate(client) {

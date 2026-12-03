@@ -23,6 +23,20 @@ const MAX_IMAGES = 20;
 
 const num = (v, min, max, d) => (Number.isFinite(Number(v)) ? Math.min(max, Math.max(min, Number(v))) : d);
 
+// Compteurs des visiteurs sans compte (vues, temps regardé, partages) : une fois par adresse et par
+// vidéo sur une période, pour qu'un script ne puisse pas les gonfler à volonté
+const guestHits = new Map();
+function guestOnce(req, key, ms) {
+  const k = `${req.ip}|${key}`;
+  const now = Date.now();
+  const last = guestHits.get(k);
+  if (last && now - last < ms) return false;
+  if (guestHits.size > 50000) guestHits.clear();
+  guestHits.set(k, now);
+  return true;
+}
+const PLAY_GAP = 30e3; // une lecture comptée au plus toutes les 30 s par personne et par vidéo
+
 // Effets de la vidéo : filtre, textes et autocollants posés par-dessus (positions de 0 à 1)
 function cleanFx(raw) {
   if (!raw) return null;
@@ -290,19 +304,27 @@ module.exports = function postRoutes(ctx) {
     const post = id && (await db.get('SELECT id, user_id FROM posts WHERE id = ?', id));
     if (!post) fail(404, 'Vidéo introuvable.');
     const now = Date.now();
+    let counted;
     if (req.user) {
-      await db.run(
-        `INSERT INTO video_views (post_id, user_id, created_at, plays, updated_at) VALUES (?, ?, ?, 1, ?)
-         ON CONFLICT(post_id, user_id) DO UPDATE SET plays = plays + 1, updated_at = excluded.updated_at`,
-        id, req.user.id, now, now,
-      );
+      const prev = await db.get('SELECT last_play_at FROM video_views WHERE post_id = ? AND user_id = ?', id, req.user.id);
+      counted = !prev || !prev.last_play_at || now - prev.last_play_at >= PLAY_GAP;
+      if (counted) {
+        await db.run(
+          `INSERT INTO video_views (post_id, user_id, created_at, plays, updated_at, last_play_at) VALUES (?, ?, ?, 1, ?, ?)
+           ON CONFLICT(post_id, user_id) DO UPDATE SET plays = plays + 1, updated_at = excluded.updated_at, last_play_at = excluded.last_play_at`,
+          id, req.user.id, now, now, now,
+        );
+      }
     } else {
-      await db.run('UPDATE posts SET guest_views = guest_views + 1 WHERE id = ?', id);
+      counted = guestOnce(req, `v${id}`, PLAY_GAP);
+      if (counted) await db.run('UPDATE posts SET guest_views = guest_views + 1 WHERE id = ?', id);
     }
-    await db.run(
-      'INSERT INTO view_days (post_id, day, plays) VALUES (?, ?, 1) ON CONFLICT(post_id, day) DO UPDATE SET plays = plays + 1',
-      id, dayOf(now),
-    );
+    if (counted) {
+      await db.run(
+        'INSERT INTO view_days (post_id, day, plays) VALUES (?, ?, 1) ON CONFLICT(post_id, day) DO UPDATE SET plays = plays + 1',
+        id, dayOf(now),
+      );
+    }
     const { views } = await db.get('SELECT (SELECT COALESCE(SUM(plays), 0) FROM video_views WHERE post_id = ?) + guest_views AS views FROM posts WHERE id = ?', id, id);
     res.json({ views });
   });
@@ -310,12 +332,24 @@ module.exports = function postRoutes(ctx) {
   // Temps regardé en quittant une vidéo : nourrit l'algorithme et les statistiques du créateur
   r.post('/posts/:id/watch', async (req, res) => {
     const id = intParam(req.params.id);
-    const ms = Math.round(num(req.body?.ms, 0, 10 * 60 * 1000, 0));
+    let ms = Math.round(num(req.body?.ms, 0, 10 * 60 * 1000, 0));
     const ratio = num(req.body?.ratio, 0, 1, 0);
-    const loops = Math.round(num(req.body?.loops, 0, 20, 0));
+    let loops = Math.round(num(req.body?.loops, 0, 20, 0));
     const post = id && (await db.get('SELECT id, user_id FROM posts WHERE id = ?', id));
     if (!post) fail(404, 'Vidéo introuvable.');
     const now = Date.now();
+    // Son propre temps de visionnage ne compte pas dans ses statistiques de créateur
+    if (req.user && req.user.id === post.user_id) return res.json({ ok: true });
+    // Temps compté : jamais plus que le temps écoulé depuis la lecture (ou le dernier relevé)
+    if (req.user) {
+      const prev = await db.get('SELECT last_play_at, last_watch_at FROM video_views WHERE post_id = ? AND user_id = ?', id, req.user.id);
+      const since = Math.max(prev?.last_play_at || 0, prev?.last_watch_at || 0);
+      ms = since ? Math.min(ms, Math.max(0, now - since)) : Math.min(ms, 60e3);
+      loops = Math.min(loops, Math.floor(ms / 2000));
+      if (prev) await db.run('UPDATE video_views SET last_watch_at = ? WHERE post_id = ? AND user_id = ?', now, id, req.user.id);
+    } else if (!guestOnce(req, `w${id}`, 5e3)) {
+      return res.json({ ok: true });
+    }
     await db.run('INSERT INTO view_days (post_id, day, watch_ms) VALUES (?, ?, ?) ON CONFLICT(post_id, day) DO UPDATE SET watch_ms = watch_ms + excluded.watch_ms', id, dayOf(now), ms);
     if (req.user && req.user.id !== post.user_id) {
       await db.run(
@@ -334,9 +368,15 @@ module.exports = function postRoutes(ctx) {
   // Partage (lien copié, application, message) : compté
   r.post('/posts/:id/share', async (req, res) => {
     const post = await loadVisible(req);
-    await db.run('UPDATE posts SET share_count = share_count + 1 WHERE id = ?', post.id);
-    if (req.user) await learn(ctx, req.user.id, post.id, SIGNALS.share);
-    res.json({ shareCount: post.shareCount + 1 });
+    // Un partage compté par personne et par vidéo (sans compte : une fois par adresse toutes les 10 min)
+    const counted = req.user
+      ? (await db.run('INSERT OR IGNORE INTO post_shares (post_id, user_id, created_at) VALUES (?, ?, ?)', post.id, req.user.id, Date.now())).changes > 0
+      : guestOnce(req, `s${post.id}`, 10 * 60e3);
+    if (counted) {
+      await db.run('UPDATE posts SET share_count = share_count + 1 WHERE id = ?', post.id);
+      if (req.user) await learn(ctx, req.user.id, post.id, SIGNALS.share);
+    }
+    res.json({ shareCount: post.shareCount + (counted ? 1 : 0) });
   });
 
   // « Pas intéressé » (ou masquer tout ce créateur)

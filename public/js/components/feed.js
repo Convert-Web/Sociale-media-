@@ -263,7 +263,7 @@ export function verticalFeed({ load, initial = [], more: initialMore = true, sta
   const fill = h('i');
   const knob = h('b');
   const bar = h('div', { class: 'scrub-bar' }, fill, knob);
-  const scrub = h('div', { class: 'scrub no-taps', role: 'slider', 'aria-label': 'Position dans la vidéo', tabindex: '0' }, bar);
+  const scrub = h('div', { class: 'scrub no-taps', role: 'slider', 'aria-label': 'Position dans la vidéo', tabindex: '0', 'aria-valuemin': '0', 'aria-valuemax': '0', 'aria-valuenow': '0' }, bar);
   const timeLabel = h('div', { class: 'scrub-time', 'aria-hidden': 'true' });
   // Tirer vers le bas, tout en haut du fil : nouvelles vidéos (téléphone)
   const ptr = h('div', { class: 'feed-ptr', 'aria-hidden': 'true' }, icon('refresh', 'icon-sm'), h('span', null, 'Tirer pour actualiser'));

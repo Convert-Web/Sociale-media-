@@ -5601,6 +5601,8 @@ button.stat:active {
 }
 .legal a {
   color: var(--primary);
+  text-decoration: underline;
+  text-underline-offset: 2px;
 }
 .legal .todo {
   white-space: nowrap;
@@ -6143,6 +6145,17 @@ button.stat:active {
 .live-ended .empty-icon {
   background: rgba(255, 255, 255, 0.08);
   color: #ccc;
+}
+.live-ended,
+.live-ended h2,
+.live-ended h3 {
+  color: #fff;
+}
+.live-ended p {
+  color: rgba(255, 255, 255, 0.74);
+}
+.live-ended .link-btn {
+  color: #b9a8ff;
 }
 @media (max-height: 620px) {
   .live-ended {

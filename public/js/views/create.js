@@ -709,7 +709,7 @@ export async function createView(ctx) {
         photoStep();
       }
     });
-    const importBtn = h('label', { class: 'cam-import', role: 'button' }, h('span', { class: 'cam-import-ic' }, icon('photo')), h('small', null, 'Importer'), fileInput);
+    const importBtn = h('button', { type: 'button', class: 'cam-import', onclick: () => fileInput.click() }, h('span', { class: 'cam-import-ic' }, icon('photo')), h('small', null, 'Importer'));
     const draftsBtn = h('button', { type: 'button', class: 'cam-import', hidden: true, onclick: () => openDrafts() }, h('span', { class: 'cam-import-ic' }, icon('pen')), h('small', null, 'Brouillons'));
     countDrafts().then((n) => (draftsBtn.hidden = !n || Boolean(S.kind)));
 
@@ -794,7 +794,7 @@ export async function createView(ctx) {
         ? h('div', { class: 'cam-kind cam-actu' }, icon('newspaper', 'icon-sm'), h('span', null, `Ta réaction à : ${S.actu.title}`))
         : null;
     const el = h('div', { class: 'cam' }, camBox, status, countdown, bar, timeEl, top, kindNote, side,
-      h('div', { class: 'cam-bottom' }, zoomBar, h('div', { class: 'cam-row' }, h('span', { class: 'cam-slot' }, draftsBtn), redoBtn, recordBtn, doneBtn, h('span', { class: 'cam-slot' }, importBtn)), modeTabs));
+      h('div', { class: 'cam-bottom' }, zoomBar, h('div', { class: 'cam-row' }, h('span', { class: 'cam-slot' }, draftsBtn), redoBtn, recordBtn, doneBtn, h('span', { class: 'cam-slot' }, fileInput, importBtn)), modeTabs));
     applyFilter();
     paintBar();
     openCamera();

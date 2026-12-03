@@ -47,6 +47,8 @@ async function cleanup(ctx) {
     now - 6 * 3600 * 1000, now - 24 * 3600 * 1000,
   );
   for (const v of stale) await removeVideo(ctx, v.id);
+  // Photos envoyées pour une publication jamais publiée (owner_id n'est effacé qu'à la publication)
+  await ctx.db.run('DELETE FROM media WHERE owner_id IS NOT NULL AND created_at < ?', now - 24 * 3600 * 1000);
 }
 
 async function removeVideo(ctx, id) {

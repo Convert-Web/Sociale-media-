@@ -193,7 +193,8 @@ module.exports = function actuRoutes(ctx) {
     await seedSources(db);
     const kind = KINDS.includes(req.query.kind) ? req.query.kind : null;
     const topic = TOPIC_IDS.has(req.query.topic) ? req.query.topic : null;
-    const before = Number(req.query.before) || null;
+    const rawBefore = Number(req.query.before);
+    const before = Number.isFinite(rawBefore) && rawBefore > 0 ? rawBefore : null;
     const limit = Math.min(Number(req.query.limit) || 20, 50);
     const rows = await db.all(
       `${ITEM_SELECT} WHERE (? IS NULL OR j.kind = ?) AND (? IS NULL OR COALESCE(j.topic, s.topic) = ?) AND (? IS NULL OR j.published_at < ?)

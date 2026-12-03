@@ -230,7 +230,9 @@ module.exports = function messageRoutes(ctx) {
     let videoId = null;
     if (req.body?.videoId) {
       if (postId) fail(400, 'Une vidéo à la fois.');
-      videoId = (await attachVideo(ctx, req.user, String(req.body.videoId))).id;
+      const video = typeof req.body.videoId === 'string' ? await attachVideo(ctx, req.user, req.body.videoId) : null;
+      if (!video) fail(400, 'La vidéo n’a pas été entièrement envoyée. Réessaie.');
+      videoId = video.id;
     }
     if (!body && !postId && !videoId) fail(400, 'Écris un message.');
     const message = await send(req, other, body, postId, videoId);
