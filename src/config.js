@@ -83,6 +83,16 @@ const config = {
     brevoKey: env.BREVO_API_KEY || '',
     cronSecret: env.CRON_SECRET || '',
   },
+  // Téléphone à l'inscription (un compte par numéro). Vérification par SMS : désactivée par défaut,
+  // chaque SMS étant payant (SMS_VERIFICATION=1 et BREVO_API_KEY avec des crédits SMS)
+  phone: {
+    secret: env.PHONE_SECRET || '',
+    verify: bool(env.SMS_VERIFICATION, false),
+    sender: (env.SMS_SENDER || 'AURUM').slice(0, 11),
+    dailyLimit: Math.max(1, Number(env.SMS_DAILY_LIMIT) || 100),
+    // Indicatifs vers lesquels un SMS peut partir (France, outre-mer, Belgique, Suisse, Luxembourg, Monaco)
+    countries: (env.SMS_COUNTRIES || '33,262,590,594,596,32,41,352,377').split(',').map((c) => c.replace(/\D/g, '')).filter(Boolean),
+  },
   cookieSecure: bool(env.COOKIE_SECURE, isProd),
   trustProxy: bool(env.TRUST_PROXY, isProd),
   rateLimit: bool(env.RATE_LIMIT, true),

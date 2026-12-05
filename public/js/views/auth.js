@@ -109,6 +109,16 @@ export function signupView(ctx) {
   const month = h('select', { class: 'input', required: true, 'aria-label': 'Mois', dataset: BIRTH_MISSING }, h('option', { value: '' }, 'Mois'), MONTHS.map((m, i) => h('option', { value: String(i + 1) }, m)));
   const year = h('select', { class: 'input', required: true, 'aria-label': 'Année', dataset: BIRTH_MISSING }, h('option', { value: '' }, 'Année'), Array.from({ length: 100 }, (_, i) => new Date().getFullYear() - i).map((y) => h('option', { value: String(y) }, String(y))));
   const email = h('input', { class: 'input', type: 'email', autocomplete: 'email', required: true, placeholder: 'adresse@exemple.fr' });
+  const phone = h('input', { class: 'input', type: 'tel', inputmode: 'tel', autocomplete: 'tel', required: true, maxlength: 30, placeholder: '06 12 34 56 78', dataset: { missing: 'Indique ton numéro de téléphone.' } });
+  // Code reçu par SMS (seulement quand la vérification est activée sur le serveur)
+  const smsCode = h('input', { class: 'input', type: 'text', inputmode: 'numeric', autocomplete: 'one-time-code', maxlength: 7, placeholder: '123456', dataset: { missing: 'Entre le code reçu par SMS.' } });
+  const sendButton = h('button', { type: 'button', class: 'btn btn-ghost btn-block' }, 'Recevoir le code par SMS');
+  const smsBlock = h('div', { class: 'form-stack' }, sendButton, field('Code reçu par SMS', smsCode, h('small', { class: 'field-hint' }, 'Valable 10 minutes.')));
+  const askCode = (on) => {
+    smsBlock.hidden = !on;
+    smsCode.required = on;
+  };
+  askCode(Boolean(store.config?.phoneVerification));
   const username = h('input', { class: 'input', type: 'text', autocomplete: 'username', minlength: 2, maxlength: 24, placeholder: 'nom_utilisateur', autocapitalize: 'none', spellcheck: 'false' });
   const HINT = 'Lettres sans accent, chiffres, « _ » et « . » — modifiable ensuite.';
   const userHint = h('small', { class: 'field-hint' }, HINT);
@@ -158,8 +168,27 @@ export function signupView(ctx) {
     if (suggested) username.placeholder = suggested;
     if (!username.value.trim()) paintHint(suggested ? `Sans choix de ta part, tu seras @${suggested}.` : HINT);
   });
+  sendButton.addEventListener('click', async () => {
+    error.clear();
+    if (!phone.value.trim()) return fieldError(phone, 'Indique ton numéro de téléphone.');
+    sendButton.disabled = true;
+    try {
+      await api.post('/api/auth/phone/code', { phone: phone.value.trim(), website: trap.value, elapsed: Date.now() - shownAt });
+      toast('Code envoyé par SMS');
+      smsCode.focus();
+      // Un nouveau code peut être demandé après une minute
+      setTimeout(() => {
+        sendButton.disabled = false;
+        sendButton.textContent = 'Renvoyer un code';
+      }, 60e3);
+    } catch (err) {
+      sendButton.disabled = false;
+      if (err.code?.startsWith('PHONE_')) fieldError(phone, err.message);
+      else error.show(err.message);
+    }
+  });
   // Erreur du serveur : sous le champ concerné quand on sait lequel
-  const FIELD_OF = { USERNAME_TAKEN: () => username, USERNAME_INVALID: () => username, EMAIL_TAKEN: () => email, EMAIL_INVALID: () => email, PASSWORD_WEAK: () => pw.input, BIRTHDATE: () => day, TOO_YOUNG: () => day, TERMS: () => terms };
+  const FIELD_OF = { PHONE_INVALID: () => phone, PHONE_TAKEN: () => phone, SMS_CODE: () => smsCode, USERNAME_TAKEN: () => username, USERNAME_INVALID: () => username, EMAIL_TAKEN: () => email, EMAIL_INVALID: () => email, PASSWORD_WEAK: () => pw.input, BIRTHDATE: () => day, TOO_YOUNG: () => day, TERMS: () => terms };
   const form = h(
     'form',
     {
@@ -175,6 +204,8 @@ export function signupView(ctx) {
           const { user } = await api.post('/api/auth/signup', {
             birthdate,
             email: email.value.trim(),
+            phone: phone.value.trim(),
+            smsCode: smsBlock.hidden ? undefined : smsCode.value.trim(),
             username: chosen,
             displayName: name.value.trim() || chosen,
             password: pw.input.value,
@@ -188,6 +219,7 @@ export function signupView(ctx) {
           await afterAuth(ctx, user, { fresh: true });
         } catch (err) {
           submit.disabled = false;
+          if (err.code === 'SMS_CODE') askCode(true);
           const el = FIELD_OF[err.code]?.();
           if (el === username) {
             // Au même endroit que la vérification en direct : un seul message sous le champ
@@ -201,6 +233,8 @@ export function signupView(ctx) {
     },
     h('div', { class: 'field' }, h('span', null, 'Date de naissance'), h('div', { class: 'dob' }, day, month, year), h('small', { class: 'field-hint' }, 'Elle n’apparaîtra pas sur ton profil.')),
     field('E-mail', email),
+    field('Numéro de téléphone', phone, h('small', { class: 'field-hint' }, 'Un seul compte par numéro. Il n’apparaît pas sur ton profil.')),
+    smsBlock,
     field('Nom d’utilisateur', username, userHint),
     field('Nom affiché', name),
     field('Mot de passe', pw.el, h('small', { class: 'field-hint' }, PASSWORD_HINT)),

@@ -33,6 +33,31 @@ module.exports = function liveRoutes(ctx) {
   const viewersOf = async (liveId) =>
     (await db.get('SELECT COUNT(*) AS n FROM live_viewers WHERE live_id = ? AND last_seen > ?', liveId, Date.now() - VIEWER_TIMEOUT)).n;
 
+  // Une partie des places est gardée aux membres : des visiteurs sans compte (faciles à simuler en
+  // nombre) ne peuvent pas fermer un LIVE à eux seuls
+  const guestPlaces = () => config.liveMaxViewers - Math.floor(config.liveMaxViewers / 5);
+  async function isFull(liveId, member) {
+    const { members, guests } = await db.get(
+      `SELECT COALESCE(SUM(user_id IS NOT NULL), 0) AS members, COALESCE(SUM(user_id IS NULL), 0) AS guests
+       FROM live_viewers WHERE live_id = ? AND last_seen > ?`,
+      liveId, Date.now() - VIEWER_TIMEOUT,
+    );
+    if (member) return members + Math.min(guests, guestPlaces()) >= config.liveMaxViewers;
+    return guests >= guestPlaces() || members + guests >= config.liveMaxViewers;
+  }
+
+  // Fil du direct : des cœurs envoyés en rafale n'y ajoutent qu'une ligne par seconde et par personne
+  const lastHearts = new Map();
+  function heartLine(liveId, userId) {
+    const now = Date.now();
+    const key = `${liveId}:${userId || 0}`;
+    if (now - (lastHearts.get(key) || 0) < 1000) return false;
+    lastHearts.delete(key);
+    lastHearts.set(key, now);
+    if (lastHearts.size > 2000) lastHearts.delete(lastHearts.keys().next().value);
+    return true;
+  }
+
   async function loadLive(req, { open = true } = {}) {
     const id = intParam(req.params.id);
     const l = id && (await db.get(
@@ -180,8 +205,8 @@ module.exports = function liveRoutes(ctx) {
     const now = Date.now();
     let peer = String(req.body?.peer || '');
     if (!/^[a-f0-9]{16}$/.test(peer)) peer = crypto.randomBytes(8).toString('hex');
-    const known = await db.get('SELECT 1 FROM live_viewers WHERE live_id = ? AND peer = ?', live.id, peer);
-    if (!known && (await viewersOf(live.id)) >= config.liveMaxViewers) {
+    const known = await db.get('SELECT last_seen FROM live_viewers WHERE live_id = ? AND peer = ?', live.id, peer);
+    if (!(known?.last_seen > now - VIEWER_TIMEOUT) && (await isFull(live.id, Boolean(req.user)))) {
       fail(409, `Ce LIVE est complet (${config.liveMaxViewers} spectateurs). Réessaie dans un instant.`, 'LIVE_FULL');
     }
     await db.run(
@@ -252,7 +277,7 @@ module.exports = function liveRoutes(ctx) {
     const live = await loadLive(req);
     const count = Math.max(1, Math.min(50, Math.floor(Number(req.body?.count) || 1)));
     await db.run('UPDATE lives SET likes = likes + ? WHERE id = ?', count, live.id);
-    await addEvent(live.id, req.user?.id || null, 'like', { count });
+    if (heartLine(live.id, req.user?.id)) await addEvent(live.id, req.user?.id || null, 'like', { count });
     res.json({ ok: true });
   });
 

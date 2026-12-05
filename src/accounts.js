@@ -68,8 +68,11 @@ async function deleteComment(ctx, commentId) {
 async function deleteUser(ctx, userId) {
   const media = [];
   await ctx.db.transaction(async (t) => {
-    const user = await t.get('SELECT avatar FROM users WHERE id = ?', userId);
+    const user = await t.get('SELECT avatar, is_admin FROM users WHERE id = ?', userId);
     if (!user) return;
+    // Un administrateur qui part ne laisse pas sa place au prochain inscrit
+    if (user.is_admin) await t.run("INSERT OR IGNORE INTO settings (key, value) VALUES ('vibz:admin-claimed', '1')");
+    await t.run('DELETE FROM media WHERE owner_id = ? AND pending = 1', userId);
     media.push(user.avatar);
     for (const p of await t.all('SELECT id FROM posts WHERE user_id = ?', userId)) media.push(...(await deletePostIn(t, p.id)));
     for (const st of await t.all('SELECT media FROM stories WHERE user_id = ?', userId)) media.push(st.media);

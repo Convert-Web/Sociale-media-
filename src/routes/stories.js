@@ -113,6 +113,13 @@ module.exports = function storyRoutes(ctx) {
   r.post('/stories/:id/view', async (req, res) => {
     const story = await loadStory(req.params.id);
     if (story.user_id !== req.user.id) {
+      const allowed = await db.get(
+        `SELECT 1 AS x FROM users u WHERE u.id = ? AND u.banned_at IS NULL
+           AND (u.private_account = 0 OR EXISTS (SELECT 1 FROM follows f WHERE f.follower_id = ? AND f.followee_id = u.id))
+           AND NOT EXISTS (SELECT 1 FROM blocks b WHERE (b.blocker_id = u.id AND b.blocked_id = ?) OR (b.blocker_id = ? AND b.blocked_id = u.id))`,
+        story.user_id, req.user.id, req.user.id, req.user.id,
+      );
+      if (!allowed) fail(404, 'Cette story n’est plus disponible.');
       await db.run('INSERT OR IGNORE INTO story_views (story_id, user_id, viewed_at) VALUES (?, ?, ?)', story.id, req.user.id, Date.now());
     }
     res.json({ ok: true });

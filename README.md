@@ -116,6 +116,9 @@ instantanément (Server-Sent Events).
 - **Paiements** : `STRIPE_SECRET_KEY` et le webhook `https://ton-domaine/api/billing/webhook`
   (événements `checkout.session.completed` et `checkout.session.async_payment_succeeded`) dans `STRIPE_WEBHOOK_SECRET`.
 - **Courriels** : `BREVO_API_KEY` et `MAIL_FROM` (expéditeur validé), ou `SMTP_URL`.
+- **Téléphone** : un numéro est demandé à l'inscription (un compte par numéro, seule une empreinte
+  est conservée). Pour prouver qu'il appartient à la personne, active la vérification par SMS :
+  `SMS_VERIFICATION=1`, `BREVO_API_KEY` et des crédits SMS Brevo (payants).
 - **LIVE** : un serveur TURN (`TURN_URL`, `TURN_USERNAME`, `TURN_CREDENTIAL`) rend le direct fiable sur tous les réseaux.
 - **Informations légales** : Administration → Légal (éditeur, SIREN, médiateur…).
 - **Démo** : retire le contenu de démonstration (Administration → Démo) avant d'ouvrir au public.

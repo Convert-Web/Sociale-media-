@@ -3,11 +3,12 @@ const express = require('express');
 const { hashPassword, verifyPassword, burnPasswordCheck, newToken, sha256 } = require('../security');
 const { createSession, destroySession, requireAuth } = require('../auth');
 const { fail, text, USERNAME_RE, EMAIL_RE, RESERVED } = require('../http');
-const { assertHuman, isDisposable, assertNotLocked, loginFailed, loginSucceeded } = require('../antispam');
+const { assertHuman, isDisposable, assertNotLocked, loginAttempt, loginFailed, loginSucceeded } = require('../antispam');
 const { selfUser, counters, notify } = require('../social');
 const { learn, SIGNALS } = require('../feed');
 const { assertClean } = require('../contentFilter');
 const { CATEGORIES } = require('../catalog');
+const phones = require('../phone');
 
 function validatePassword(pw) {
   if (typeof pw !== 'string' || pw.length < 8) fail(400, 'Le mot de passe doit contenir au moins 8 caractères.', 'PASSWORD_WEAK');
@@ -50,6 +51,7 @@ module.exports = function authRoutes(ctx) {
         videoTtlHours: config.videoTtlHours,
         currency: config.currency,
         stripeEnabled: Boolean(ctx.stripe),
+        phoneVerification: Boolean(config.phone?.verify),
         demoPayments: config.demoPayments,
         categories: CATEGORIES,
       },
@@ -76,6 +78,17 @@ module.exports = function authRoutes(ctx) {
     res.json({ ok: true, reason: null });
   });
 
+  const readPhone = (value) => phones.normalizePhone(value) || fail(400, phones.INVALID, 'PHONE_INVALID');
+
+  // Inscription avec vérification par SMS : envoi du code au numéro saisi. La réponse est la même
+  // que le numéro soit déjà pris ou non : seul son propriétaire, avec le code, l'apprendra
+  r.post('/auth/phone/code', async (req, res) => {
+    if (!config.phone?.verify) fail(404, 'La vérification par SMS n’est pas activée.');
+    assertHuman(req.body);
+    await phones.sendCode(ctx, readPhone(req.body.phone), req.ip);
+    res.json({ ok: true });
+  });
+
   r.post('/auth/signup', async (req, res) => {
     assertHuman(req.body); // champ piège et délai minimal : les robots sont refusés
     checkBirthdate(req.body.birthdate);
@@ -91,17 +104,40 @@ module.exports = function authRoutes(ctx) {
     assertClean('Nom', displayName, username.replace(/[._]/g, ' '));
     if (!EMAIL_RE.test(email)) fail(400, 'Adresse e-mail invalide.', 'EMAIL_INVALID');
     if (isDisposable(email)) fail(400, 'Les adresses e-mail jetables ne sont pas acceptées.', 'EMAIL_INVALID');
+    const phone = readPhone(req.body.phone);
     if (await db.get('SELECT 1 FROM users WHERE username = ?', username)) fail(409, "Ce nom d'utilisateur est déjà pris.", 'USERNAME_TAKEN');
     if (await db.get('SELECT 1 FROM users WHERE email = ?', email)) fail(409, 'Un compte existe déjà avec cet e-mail.', 'EMAIL_TAKEN');
+    // Un compte par numéro ; avec la vérification, le code est contrôlé avant de dire s'il est pris
+    if (config.phone?.verify) await phones.checkCode(ctx, phone, req.body.smsCode);
+    const phoneHash = await phones.hashPhone(ctx, phone);
+    const PHONE_TAKEN = 'Un compte existe déjà avec ce numéro de téléphone.';
+    if (await db.get('SELECT 1 FROM users WHERE phone_hash = ?', phoneHash)) fail(409, PHONE_TAKEN, 'PHONE_TAKEN');
 
     const hash = await hashPassword(password);
-    // Sans ADMIN_EMAILS, le tout premier compte créé devient administrateur.
-    const firstAccount = !config.adminEmails.length && !(await db.get('SELECT 1 FROM users WHERE is_admin = 1'));
-    const isAdmin = config.adminEmails.includes(email) || firstAccount ? 1 : 0;
-    const { lastInsertRowid } = await db.run(
-      'INSERT INTO users (username, email, password_hash, display_name, is_admin, created_at) VALUES (?, ?, ?, ?, ?, ?)',
-      username, email, hash, displayName, isAdmin, Date.now(),
-    );
+    const now = Date.now();
+    const isAdmin = config.adminEmails.includes(email) ? 1 : 0;
+    let lastInsertRowid;
+    try {
+      ({ lastInsertRowid } = await db.run(
+        'INSERT INTO users (username, email, password_hash, display_name, is_admin, created_at, phone_hash, phone_verified_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+        username, email, hash, displayName, isAdmin, now, phoneHash, config.phone?.verify ? now : null,
+      ));
+    } catch (err) {
+      // Deux inscriptions envoyées en même temps : la base n'en garde qu'une
+      if (!/UNIQUE/i.test(err.message)) throw err;
+      if (/phone_hash/.test(err.message)) fail(409, PHONE_TAKEN, 'PHONE_TAKEN');
+      fail(409, 'Ce nom d’utilisateur ou cet e-mail vient d’être pris.', 'USERNAME_TAKEN');
+    }
+    await phones.dropCode(ctx, phoneHash);
+    // Sans ADMIN_EMAILS, le tout premier compte d'une base neuve devient administrateur (une seule fois)
+    if (!config.adminEmails.length) {
+      const { changes } = await db.run(
+        `INSERT OR IGNORE INTO settings (key, value) SELECT 'vibz:admin-claimed', '1'
+         WHERE NOT EXISTS (SELECT 1 FROM users WHERE is_admin = 1 OR (id < ? AND is_demo = 0 AND is_bot = 0))`,
+        lastInsertRowid,
+      );
+      if (changes) await db.run('UPDATE users SET is_admin = 1 WHERE id = ?', lastInsertRowid);
+    }
     // Invitation (« X t'invite sur AURUM ») : le nouveau compte suit celui qui l'a invité, qui est
     // prévenu (« a rejoint AURUM grâce à toi ») et peut le suivre en retour d'un toucher
     const ref = typeof req.body.ref === 'string' ? req.body.ref.trim().replace(/^@/, '') : '';
@@ -124,9 +160,10 @@ module.exports = function authRoutes(ctx) {
     const password = typeof req.body.password === 'string' ? req.body.password : '';
     const user = await db.get('SELECT * FROM users WHERE (email = ? OR username = ?) AND is_bot = 0', login, login);
     assertNotLocked(user); // compte bloqué 15 min après 8 essais ratés
+    const attempt = await loginAttempt(ctx, user);
     const ok = user ? await verifyPassword(password, user.password_hash) : await burnPasswordCheck(password);
     if (!ok) {
-      await loginFailed(ctx, user);
+      await loginFailed(ctx, user, attempt);
       fail(401, 'Identifiant ou mot de passe incorrect.', 'BAD_LOGIN');
     }
     if (user.banned_at) fail(403, 'Ce compte a été suspendu pour non-respect des règles de la communauté.', 'BANNED');
