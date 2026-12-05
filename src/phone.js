@@ -21,7 +21,9 @@ const TRUNK_ZERO = [...FRENCH, '32', '41', '44', '49', '212', '213'];
 // « 06 12 34 56 78 », « +33 (0)6… », « 0033 6… » → « +33612345678 » (null : numéro refusé)
 function normalizePhone(input) {
   if (typeof input !== 'string') return null;
-  const s = input.trim();
+  // Un numéro copié depuis les contacts porte souvent des caractères invisibles ou des tirets
+  // typographiques ; « (+33) 6… » s'écrit aussi
+  const s = input.replace(/\p{Cf}/gu, '').replace(/[\p{Pd}\u2212]/gu, '-').trim().replace(/^\(\s*(\+|00)\s*(\d{1,3})\s*\)/, '$1$2 ');
   if (s.length > 30 || !/^[+(]?[\d\s().\/-]+$/.test(s)) return null;
   const plain = s.replace(/\D/g, '');
   let intl;
@@ -74,7 +76,9 @@ function createSmsSender(config) {
     const res = await fetch('https://api.brevo.com/v3/transactionalSMS/send', {
       method: 'POST',
       headers: { 'api-key': key, 'content-type': 'application/json', accept: 'application/json' },
-      body: JSON.stringify({ sender: config.phone.sender, recipient: to.replace(/^\+/, ''), content: text, type: 'transactional', unicodeEnabled: true }),
+      // « unicodeEnabled » seulement si nécessaire : un SMS en Unicode est limité à 70 caractères et
+      // le code serait facturé deux SMS
+      body: JSON.stringify({ sender: config.phone.sender, recipient: to.replace(/^\+/, ''), content: text, type: 'transactional', unicodeEnabled: !/^[\x20-\x7e]*$/.test(text) }),
       signal: AbortSignal.timeout(10000),
     });
     if (!res.ok) {

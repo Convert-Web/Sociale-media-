@@ -99,7 +99,9 @@ module.exports = function postRoutes(ctx) {
     await db.run('UPDATE media SET owner_id = ?, pending = 1 WHERE id = ?', req.user.id, url.split('/').pop().split('.')[0]);
     // Photos jamais publiées : effacées après 24 h, et seules les plus récentes de chaque compte
     // sont gardées (la base ne peut pas être remplie par des envois sans publication)
-    await db.run('DELETE FROM media WHERE pending = 1 AND created_at < ?', Date.now() - 24 * 3600 * 1000);
+    // (une photo publiée n'a plus de propriétaire : elle n'est jamais touchée, même publiée par une
+    // version précédente encore en service pendant la mise à jour)
+    await db.run('DELETE FROM media WHERE pending = 1 AND owner_id IS NOT NULL AND created_at < ?', Date.now() - 24 * 3600 * 1000);
     await db.run(
       `DELETE FROM media WHERE pending = 1 AND owner_id = ? AND id NOT IN
          (SELECT id FROM media WHERE pending = 1 AND owner_id = ? ORDER BY created_at DESC, rowid DESC LIMIT ?)`,

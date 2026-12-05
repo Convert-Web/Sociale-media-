@@ -104,6 +104,8 @@ module.exports = function authRoutes(ctx) {
     assertClean('Nom', displayName, username.replace(/[._]/g, ' '));
     if (!EMAIL_RE.test(email)) fail(400, 'Adresse e-mail invalide.', 'EMAIL_INVALID');
     if (isDisposable(email)) fail(400, 'Les adresses e-mail jetables ne sont pas acceptées.', 'EMAIL_INVALID');
+    // Champ absent : l'application gardée sur le téléphone date d'avant la mise à jour
+    if (req.body.phone === undefined) fail(400, 'Indique ton numéro de téléphone. Si le champ n’apparaît pas, ferme puis rouvre l’application.', 'PHONE_INVALID');
     const phone = readPhone(req.body.phone);
     if (await db.get('SELECT 1 FROM users WHERE username = ?', username)) fail(409, "Ce nom d'utilisateur est déjà pris.", 'USERNAME_TAKEN');
     if (await db.get('SELECT 1 FROM users WHERE email = ?', email)) fail(409, 'Un compte existe déjà avec cet e-mail.', 'EMAIL_TAKEN');

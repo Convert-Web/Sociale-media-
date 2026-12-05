@@ -48,9 +48,9 @@ module.exports = function liveRoutes(ctx) {
 
   // Fil du direct : des cœurs envoyés en rafale n'y ajoutent qu'une ligne par seconde et par personne
   const lastHearts = new Map();
-  function heartLine(liveId, userId) {
+  function heartLine(liveId, who) {
     const now = Date.now();
-    const key = `${liveId}:${userId || 0}`;
+    const key = `${liveId}:${who}`;
     if (now - (lastHearts.get(key) || 0) < 1000) return false;
     lastHearts.delete(key);
     lastHearts.set(key, now);
@@ -277,7 +277,7 @@ module.exports = function liveRoutes(ctx) {
     const live = await loadLive(req);
     const count = Math.max(1, Math.min(50, Math.floor(Number(req.body?.count) || 1)));
     await db.run('UPDATE lives SET likes = likes + ? WHERE id = ?', count, live.id);
-    if (heartLine(live.id, req.user?.id)) await addEvent(live.id, req.user?.id || null, 'like', { count });
+    if (heartLine(live.id, req.user?.id || req.ip)) await addEvent(live.id, req.user?.id || null, 'like', { count });
     res.json({ ok: true });
   });
 

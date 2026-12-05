@@ -275,6 +275,7 @@ module.exports = function discoverRoutes(ctx) {
 
   r.post('/sounds/:id/favorite', requireAuth, async (req, res) => {
     const s = await findSound(req);
+    if (!s.is_open || !s.mime) fail(400, 'Ce son n’est plus disponible.');
     await db.run('INSERT OR IGNORE INTO sound_favorites (user_id, sound_id, created_at) VALUES (?, ?, ?)', req.user.id, s.id, Date.now());
     res.json({ favorite: true });
   });

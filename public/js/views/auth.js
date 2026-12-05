@@ -168,19 +168,31 @@ export function signupView(ctx) {
     if (suggested) username.placeholder = suggested;
     if (!username.value.trim()) paintHint(suggested ? `Sans choix de ta part, tu seras @${suggested}.` : HINT);
   });
+  let codeSentTo = null;
+  let resendTimer = null;
+  const readyToSend = (label) => {
+    clearTimeout(resendTimer);
+    codeSentTo = null;
+    sendButton.disabled = false;
+    sendButton.textContent = label;
+  };
+  // Numéro corrigé après l'envoi : le code peut être demandé tout de suite pour le nouveau
+  phone.addEventListener('input', () => {
+    if (codeSentTo !== null && phone.value.trim() !== codeSentTo) readyToSend('Recevoir le code par SMS');
+  });
   sendButton.addEventListener('click', async () => {
     error.clear();
     if (!phone.value.trim()) return fieldError(phone, 'Indique ton numéro de téléphone.');
     sendButton.disabled = true;
+    const number = phone.value.trim();
     try {
-      await api.post('/api/auth/phone/code', { phone: phone.value.trim(), website: trap.value, elapsed: Date.now() - shownAt });
+      await api.post('/api/auth/phone/code', { phone: number, website: trap.value, elapsed: Date.now() - shownAt });
       toast('Code envoyé par SMS');
       smsCode.focus();
+      if (phone.value.trim() !== number) return readyToSend('Recevoir le code par SMS');
       // Un nouveau code peut être demandé après une minute
-      setTimeout(() => {
-        sendButton.disabled = false;
-        sendButton.textContent = 'Renvoyer un code';
-      }, 60e3);
+      codeSentTo = number;
+      resendTimer = setTimeout(() => readyToSend('Renvoyer un code'), 60e3);
     } catch (err) {
       sendButton.disabled = false;
       if (err.code?.startsWith('PHONE_')) fieldError(phone, err.message);

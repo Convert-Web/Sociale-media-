@@ -4,7 +4,7 @@
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const config = require('../src/config');
-const { normalizePhone } = require('../src/phone');
+const { normalizePhone, createSmsSender } = require('../src/phone');
 const { assertPublicUrl } = require('../src/journal');
 const { startServer, client, signup, publishVideo, fakeMp4, nextPhone } = require('./helpers');
 
@@ -42,6 +42,10 @@ test('le premier administrateur parti, sa place ne revient pas au prochain inscr
 test('téléphone : toutes les écritures d’un même numéro donnent le même', () => {
   for (const s of ['06 12 34 56 78', '+33 6 12 34 56 78', '0033612345678', '+33 (0)6 12 34 56 78', '+33 06.12.34.56.78', '06-12-34-56-78']) {
     assert.equal(normalizePhone(s), '+33612345678', s);
+  }
+  // Numéro copié depuis les contacts : caractères invisibles, espaces insécables, tirets typographiques
+  for (const s of ['\u202a+33 6 12 34 56 78\u202c', '+33\u00a06\u00a012\u202f34\u00a056\u00a078', '06\u201112\u201134\u201356\u201178', '(+33) 6 12 34 56 78', '(0033) 612345678', '\u200e06 12 34 56 78']) {
+    assert.equal(normalizePhone(s), '+33612345678', JSON.stringify(s));
   }
   assert.equal(normalizePhone('0690 12 34 56'), '+590690123456');
   assert.equal(normalizePhone('+590 690 12 34 56'), '+590690123456');
@@ -141,6 +145,7 @@ test('sons : le fichier d’une vidéo privée, réservée aux amis ou d’un co
   assert.equal(after1.data.sound.url, null);
   assert.equal(after1.data.sound.postId, null);
   assert.equal((await guest.get(`/api/posts/${reuse.id}`)).data.post.sound.url, null);
+  assert.equal((await thief.post(`/api/sounds/${open1.sound.id}/favorite`)).status, 400, 'pas de favori sur un son qui n’est plus réutilisable');
   for (const u of ['/api/sounds', '/api/search?type=sounds&q=secrete']) {
     assert.ok(!JSON.stringify((await guest.get(u)).data).includes('/media/v/'), u);
   }
@@ -214,6 +219,37 @@ test('vidéos : plus aucun morceau accepté après la finalisation', async () =>
   await putChunk(base, a, open.data.id, 0, fakeMp4());
   assert.equal((await a.post(`/api/videos/${open.data.id}/complete`)).status, 200);
   assert.equal((await putChunk(base, a, open.data.id, 0, fakeMp4())).status, 404);
+});
+
+test('SMS : un seul SMS par code (pas d’Unicode inutile)', async () => {
+  const send = createSmsSender({ phone: { verify: true, sender: 'AURUM' }, mail: { brevoKey: 'cle-de-test' } });
+  const real = globalThis.fetch;
+  const bodies = [];
+  globalThis.fetch = async (url, opts) => {
+    bodies.push(JSON.parse(opts.body));
+    return new Response('{}', { status: 201 });
+  };
+  try {
+    await send({ to: '+33612345678', text: 'AURUM : ton code est 123456. Valable 10 minutes. Ne le partage avec personne.' });
+    await send({ to: '+33612345678', text: 'Réseau : ton code est 123456.' });
+  } finally {
+    globalThis.fetch = real;
+  }
+  assert.deepEqual(bodies.map((b) => b.unicodeEnabled), [false, true]);
+  assert.equal(bodies[0].recipient, '33612345678');
+});
+
+test('photos publiées par la version précédente encore en service : jamais effacées', async () => {
+  const a = await signup(base, 'pendant');
+  const url = (await sendPhoto(a)).data.url;
+  // La version précédente publie sans connaître « pending » : elle retire seulement le propriétaire
+  const id = url.split('/').pop().split('.')[0];
+  await srv.ctx.db.run('UPDATE media SET owner_id = NULL, created_at = ? WHERE id = ?', Date.now() - 48 * 3600e3, id);
+  const forgotten = (await sendPhoto(a)).data.url;
+  await srv.ctx.db.run('UPDATE media SET created_at = ? WHERE id = ?', Date.now() - 48 * 3600e3, forgotten.split('/').pop().split('.')[0]);
+  await sendPhoto(a);
+  assert.equal((await fetch(base + url)).status, 200);
+  assert.equal((await fetch(base + forgotten)).status, 404, 'jamais publiée depuis 48 h : effacée');
 });
 
 test('photos jamais publiées : 40 au plus par compte, les publiées sont gardées', async () => {
