@@ -8,6 +8,7 @@ const Stripe = require('stripe');
 const { openDatabase } = require('./db');
 const { Hub } = require('./realtime');
 const { createMailer } = require('./mailer');
+const { createSmsSender } = require('./phone');
 const { loadUser, csrfGuard } = require('./auth');
 const { webhookHandler } = require('./routes/wallet');
 const { mediaHandler } = require('./uploads');
@@ -57,6 +58,7 @@ async function createApp(config, overrides = {}) {
     mailer: overrides.mailer || createMailer(config),
     stripe: 'stripe' in overrides ? overrides.stripe : config.stripe.secretKey ? new Stripe(config.stripe.secretKey) : null,
     pushSender: overrides.pushSender,
+    smsSender: 'smsSender' in overrides ? overrides.smsSender : createSmsSender(config), // remplacé dans les tests
     translator: overrides.translator, // remplacé dans les tests
   };
 
@@ -99,6 +101,18 @@ async function createApp(config, overrides = {}) {
         message: tooMany,
         // Le LIVE interroge le serveur chaque seconde : compté à part
         skip: (req) => req.path === '/stream' || /^\/live\/\d+\/(poll|host)$/.test(req.path),
+      }),
+    );
+    // Interrogations du LIVE : limite large (plusieurs spectateurs derrière la même adresse), mais bornée
+    app.use(
+      '/api',
+      rateLimit({
+        windowMs: 60 * 1000,
+        limit: 1500,
+        standardHeaders: false,
+        legacyHeaders: false,
+        message: tooMany,
+        skip: (req) => !/^\/live\/\d+\/(poll|host)$/.test(req.path),
       }),
     );
   }

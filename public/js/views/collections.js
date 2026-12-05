@@ -85,10 +85,10 @@ export async function soundView(ctx) {
       h('span', { class: 'collection-cover' }, sound.cover ? h('img', { src: sound.cover, alt: '' }) : icon('music'), playBtn, audio),
       h('div', null, h('h1', null, sound.title), sound.author ? h('a', { href: `/@${enc(sound.author.username)}`, class: 'collection-author' }, avatar(sound.author, 'xs'), sound.author.displayName) : null, h('p', null, `${short(sound.uses)} vidéo${sound.uses > 1 ? 's' : ''}${sound.duration ? ` · ${duration(sound.duration)}` : ''}`)),
     ),
-    h('div', { class: 'collection-actions' }, favBtn),
+    sound.url || sound.favorite ? h('div', { class: 'collection-actions' }, favBtn) : null,
     sound.url
       ? h('a', { href: `/creer?son=${id}`, class: 'btn btn-primary btn-block collection-cta', onclick: (e) => needLogin('Connecte-toi pour utiliser ce son.') && e.preventDefault() }, icon('video', 'icon-sm'), 'Utiliser ce son')
-      : h('p', { class: 'muted small collection-cta' }, 'Ce son n’est plus disponible : la vidéo d’origine a été supprimée.'),
+      : h('p', { class: 'muted small collection-cta' }, 'Ce son n’est plus disponible : sa vidéo d’origine a été supprimée ou n’est plus publique.'),
     grid.el,
   );
 }

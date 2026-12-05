@@ -121,6 +121,7 @@ module.exports = function meRoutes(ctx) {
   });
 
   r.post('/me/requests/:username/:action', async (req, res) => {
+    if (!['accept', 'decline'].includes(req.params.action)) fail(400, 'Action inconnue.');
     const other = await db.get('SELECT id FROM users WHERE username = ?', String(req.params.username));
     if (!other) fail(404, 'Compte introuvable.');
     const req0 = await db.get('SELECT 1 FROM follow_requests WHERE requester_id = ? AND target_id = ?', other.id, req.user.id);
@@ -131,8 +132,6 @@ module.exports = function meRoutes(ctx) {
       await db.run('INSERT OR IGNORE INTO follows (follower_id, followee_id, created_at) VALUES (?, ?, ?)', other.id, req.user.id, Date.now());
       await notify(ctx, { userId: other.id, actorId: req.user.id, type: 'follow_accept' });
       await notify(ctx, { userId: req.user.id, actorId: other.id, type: 'follow' });
-    } else if (req.params.action !== 'decline') {
-      fail(400, 'Action inconnue.');
     }
     await pushCounters(ctx, req.user.id);
     res.json({ ok: true });
@@ -163,7 +162,9 @@ module.exports = function meRoutes(ctx) {
   // Export RGPD : toutes les données du compte au format JSON
   r.get('/me/export', async (req, res) => {
     const id = req.user.id;
-    const { password_hash: _hash, login_failures: _f, login_locked_until: _l, ...profile } = req.user;
+    const { password_hash: _hash, login_failures: _f, login_locked_until: _l, phone_hash: phoneHash, ...profile } = req.user;
+    // Le numéro n'est pas conservé : seule son empreinte, illisible
+    profile.phone_registered = Boolean(phoneHash);
     const data = {
       exportedAt: new Date().toISOString(),
       profile,

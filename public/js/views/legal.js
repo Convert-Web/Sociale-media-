@@ -117,6 +117,7 @@ function pages(d) {
           ['Données', 'Pourquoi', 'Base légale', 'Durée'],
           [
             ['Compte : e-mail, nom d’utilisateur, nom, mot de passe chiffré (scrypt), photo, bio, lien', 'Créer et sécuriser ton compte', 'Contrat', 'Jusqu’à la suppression du compte'],
+            ['Numéro de téléphone donné à l’inscription : seule une empreinte illisible est conservée', 'Limiter à un compte par personne', 'Intérêt légitime', 'Jusqu’à la suppression du compte (codes SMS : 10 minutes ; trace des envois : 24 heures)'],
             ['Contenus : vidéos, photos, descriptions, commentaires, LIVE', 'Publier et afficher tes contenus', 'Contrat', 'Jusqu’à leur suppression'],
             ['Messages privés', 'Messagerie entre comptes', 'Contrat', 'Jusqu’à la suppression du compte de l’un des deux'],
             ['Activité : vidéos regardées et temps passé, J’aime, favoris, partages, centres d’intérêt déduits', 'Personnaliser « Pour toi », statistiques des créateurs', 'Intérêt légitime (désactivable)', 'Jusqu’à la suppression du compte (remise à zéro possible)'],
@@ -129,7 +130,7 @@ function pages(d) {
         h2('Date de naissance'),
         p('Elle sert uniquement à vérifier l’âge minimal à l’inscription ; elle n’est pas conservée.'),
         h2('Destinataires'),
-        p('Hébergement : Vercel et Turso. Paiements : Stripe. Envoi des courriels : Brevo. Traduction à la demande : MyMemory ou DeepL (seul le texte à traduire leur est transmis). Aucune donnée n’est vendue ni utilisée pour de la publicité.'),
+        p('Hébergement : Vercel et Turso. Paiements : Stripe. Envoi des courriels et, le cas échéant, des SMS de vérification : Brevo. Traduction à la demande : MyMemory ou DeepL (seul le texte à traduire leur est transmis). Aucune donnée n’est vendue ni utilisée pour de la publicité.'),
         h2('Cookies', 'cookies'),
         p('Un seul cookie est déposé : celui de la session, indispensable pour rester connecté. La mesure d’audience ne dépose aucun cookie ; tu peux l’accepter ou la refuser quand tu veux.'),
         h('p', null, h('button', { type: 'button', class: 'btn btn-ghost btn-sm', onclick: () => document.dispatchEvent(new CustomEvent('vibz:cookies')) }, 'Gérer mon choix')),

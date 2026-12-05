@@ -2,7 +2,7 @@
 // Faire venir et faire rester : invitations (« X t'invite sur AURUM ») et séries de messages (🔥).
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
-const { startServer, client, signup } = require('./helpers');
+const { startServer, client, signup, nextPhone } = require('./helpers');
 
 let srv;
 let base;
@@ -16,7 +16,7 @@ test('invitation : le nouveau compte suit celui qui invite, qui est prévenu', a
   const inviter = await signup(base, 'inv_camille', { displayName: 'Camille' });
   const fresh = client(base);
   const r = await fresh.post('/api/auth/signup', {
-    username: 'inv_nouveau', displayName: 'Nouveau', email: 'inv_nouveau@exemple.fr', password: 'motdepasse1',
+    username: 'inv_nouveau', displayName: 'Nouveau', email: 'inv_nouveau@exemple.fr', phone: nextPhone(), password: 'motdepasse1',
     birthdate: '2001-03-04', terms: true, ref: 'inv_camille', elapsed: 9000,
   });
   assert.equal(r.status, 201);
@@ -38,7 +38,7 @@ test('invitation : le nouveau compte suit celui qui invite, qui est prévenu', a
   // Invitation inconnue : l'inscription se fait quand même, sans lien
   const other = client(base);
   const r2 = await other.post('/api/auth/signup', {
-    username: 'inv_seul', displayName: 'Seul', email: 'inv_seul@exemple.fr', password: 'motdepasse1',
+    username: 'inv_seul', displayName: 'Seul', email: 'inv_seul@exemple.fr', phone: nextPhone(), password: 'motdepasse1',
     birthdate: '2001-03-04', terms: true, ref: 'personne_inconnue', elapsed: 9000,
   });
   assert.equal(r2.status, 201);

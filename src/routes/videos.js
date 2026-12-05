@@ -3,7 +3,7 @@
 const express = require('express');
 const { requireAuth } = require('../auth');
 const { fail } = require('../http');
-const { single, saveImage } = require('../uploads');
+const { single, saveImage, deleteUploads } = require('../uploads');
 const V = require('../videos');
 
 module.exports = function videoRoutes(ctx) {
@@ -18,6 +18,56 @@ module.exports = function videoRoutes(ctx) {
       sendPush(ctx, a.id, { title: 'Espace vidéo plein', body: 'Supprime d’anciennes vidéos ou augmente VIDEO_STORAGE_MB.', url: '/admin', tag: 'video-storage' }).catch(() => {});
     }
     fail(409, 'L’espace vidéo est plein pour le moment. L’administration a été prévenue.', 'VIDEO_STORAGE_FULL');
+  }
+
+  // Place qu'un seul compte peut occuper avec des vidéos pas encore utilisées
+  const pendingLimit = () => V.PENDING_VIDEOS * V.maxBytes(ctx);
+  const tooManyPending = () => fail(429, 'Tu as déjà plusieurs envois en attente. Termine-les ou annule-les, puis réessaie.', 'UPLOADS_PENDING');
+  async function pendingBytes(userId, exceptId = '') {
+    const row = await db.get(`SELECT COALESCE(SUM(y.size), 0) AS bytes FROM videos y WHERE y.owner_id = ? AND y.id != ? AND ${V.unused('y')}`, userId, exceptId);
+    return row.bytes;
+  }
+
+  // Compte à sa limite : ses envois abandonnés sont effacés (vidéo terminée mais pas utilisée depuis
+  // une heure, envoi interrompu depuis deux heures)
+  async function releaseAbandoned(user, size) {
+    const { open } = await db.get('SELECT COUNT(*) AS open FROM videos WHERE owner_id = ? AND complete = 0', user.id);
+    if (open < V.MAX_OPEN && (await pendingBytes(user.id)) + size <= pendingLimit()) return;
+    const now = Date.now();
+    const old = await db.all(
+      `SELECT y.id FROM videos y WHERE y.owner_id = ? AND y.created_at < (CASE y.complete WHEN 1 THEN ? ELSE ? END) AND ${V.unused('y')}`,
+      user.id, now - 3600 * 1000, now - 2 * 3600 * 1000,
+    );
+    for (const v of old) await V.removeVideo(ctx, v.id);
+  }
+
+  // Limites par compte, puis espace total
+  async function refuseIfNoRoom(user, size) {
+    if (!user.is_admin) {
+      const { n, open } = await db.get(
+        'SELECT COUNT(*) AS n, COALESCE(SUM(CASE WHEN complete = 0 THEN 1 ELSE 0 END), 0) AS open FROM videos WHERE owner_id = ? AND (created_at > ? OR complete = 0)',
+        user.id, Date.now() - 24 * 3600 * 1000,
+      );
+      if (n >= V.PER_DAY) fail(429, 'Tu as envoyé beaucoup de vidéos aujourd’hui. Réessaie demain.');
+      if (open >= V.MAX_OPEN || (await pendingBytes(user.id)) + size > pendingLimit()) tooManyPending();
+    }
+    if ((await V.storageUsed(ctx)) + size > config.videoStorageBytes) await storageFull();
+  }
+
+  // Envoi pendant la préparation : la place réservée grandit avec les morceaux réellement reçus
+  async function reserve(user, v, need) {
+    const { changes } = await db.run(
+      `UPDATE videos SET size = ? WHERE id = ? AND complete = 0 AND size < ?
+         AND (SELECT COALESCE(SUM(x.size), 0) FROM videos x WHERE x.id != ?) + ? <= ?
+         AND (? = 1 OR (SELECT COALESCE(SUM(y.size), 0) FROM videos y WHERE y.owner_id = ? AND y.id != ? AND ${V.unused('y')}) + ? <= ?)`,
+      need, v.id, need, v.id, need, config.videoStorageBytes, user.is_admin ? 1 : 0, user.id, v.id, need, pendingLimit(),
+    );
+    if (changes) return;
+    const now = await db.get('SELECT size FROM videos WHERE id = ? AND complete = 0', v.id);
+    if (!now) fail(404, 'Envoi introuvable.');
+    if (now.size >= need) return; // un autre morceau l'a déjà réservée
+    if ((await V.storageUsed(ctx)) - now.size + need > config.videoStorageBytes) await storageFull();
+    tooManyPending();
   }
 
   // 1. Ouverture : taille, durée, format, et image d'aperçu
@@ -38,19 +88,35 @@ module.exports = function videoRoutes(ctx) {
     if (!Number.isFinite(duration) || duration <= 0) fail(400, 'Durée de la vidéo illisible.');
     if (duration > config.videoMaxSeconds + 1) fail(400, `Vidéo trop longue : ${Math.round(config.videoMaxSeconds / 60)} min au maximum.`);
     await V.cleanup(ctx);
-    const { n } = await db.get('SELECT COUNT(*) AS n FROM videos WHERE owner_id = ? AND created_at > ?', req.user.id, Date.now() - 24 * 3600 * 1000);
-    if (n >= V.PER_DAY && !req.user.is_admin) fail(429, 'Tu as envoyé beaucoup de vidéos aujourd’hui. Réessaie demain.');
-    if ((await V.storageUsed(ctx)) + size > config.videoStorageBytes) await storageFull();
+    await releaseAbandoned(req.user, size);
+    await refuseIfNoRoom(req.user, size);
     const poster = req.file ? await saveImage(ctx, req.file) : null;
     const id = V.newId();
     // En envoi pendant la préparation : 0 morceau annoncé (taille fixée à la finalisation) ;
     // la taille notée d'ici là est la place réservée, comptée dans l'espace occupé
     const chunks = streaming ? 0 : Math.ceil(size / V.CHUNK);
-    await db.run(
+    // Limites vérifiées dans la même requête que l'enregistrement : des ouvertures envoyées toutes
+    // en même temps ne passent pas à travers
+    const { changes } = await db.run(
       `INSERT INTO videos (id, owner_id, mime, size, duration, width, height, poster, chunks, complete, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)`,
+       SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?
+       WHERE (SELECT COALESCE(SUM(size), 0) FROM videos) + ? <= ?
+         AND (? = 1 OR (
+           (SELECT COUNT(*) FROM videos WHERE owner_id = ? AND created_at > ?) < ?
+           AND (SELECT COUNT(*) FROM videos WHERE owner_id = ? AND complete = 0) < ?
+           AND (SELECT COALESCE(SUM(y.size), 0) FROM videos y WHERE y.owner_id = ? AND ${V.unused('y')}) + ? <= ?))`,
       id, req.user.id, mime, size, duration, width, height, poster, chunks, Date.now(),
+      size, config.videoStorageBytes,
+      req.user.is_admin ? 1 : 0,
+      req.user.id, Date.now() - 24 * 3600 * 1000, V.PER_DAY,
+      req.user.id, V.MAX_OPEN,
+      req.user.id, size, pendingLimit(),
     );
+    if (!changes) {
+      if (poster) await deleteUploads(ctx, [poster]);
+      await refuseIfNoRoom(req.user, size);
+      tooManyPending();
+    }
     res.status(201).json({ id, chunkSize: V.CHUNK, chunks });
   });
 
@@ -71,7 +137,13 @@ module.exports = function videoRoutes(ctx) {
       if (data.length !== expected) fail(400, 'Morceau incomplet : renvoie-le.');
     }
     if (idx === 0 && !V.looksLikeVideo(data)) fail(400, 'Ce fichier n’est pas une vidéo lisible.');
-    await db.run('INSERT OR REPLACE INTO video_chunks (video_id, idx, data) VALUES (?, ?, ?)', v.id, idx, data);
+    if (streaming && idx * V.CHUNK + data.length > v.size) await reserve(req.user, v, idx * V.CHUNK + data.length);
+    // Plus aucun morceau une fois la vidéo terminée ou annulée
+    const { changes } = await db.run(
+      'INSERT OR REPLACE INTO video_chunks (video_id, idx, data) SELECT ?, ?, ? WHERE EXISTS (SELECT 1 FROM videos WHERE id = ? AND complete = 0)',
+      v.id, idx, data, v.id,
+    );
+    if (!changes) fail(404, 'Envoi introuvable.');
     res.json({ ok: true });
   });
 
@@ -96,6 +168,7 @@ module.exports = function videoRoutes(ctx) {
         await storageFull();
       }
       await db.run('UPDATE videos SET size = ?, chunks = ?, complete = 1 WHERE id = ?', size, chunks, v.id);
+      await db.run('DELETE FROM video_chunks WHERE video_id = ? AND idx >= ?', v.id, chunks);
       v.size = size;
     } else {
       const { n } = await db.get('SELECT COUNT(*) AS n FROM video_chunks WHERE video_id = ?', v.id);

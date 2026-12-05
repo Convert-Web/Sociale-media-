@@ -34,7 +34,7 @@ test('inscription : âge, mot de passe, conditions, nom pris ; le premier compte
   assert.equal(noTerms.status, 400);
   const admin = await signup(base, 'chef');
   assert.equal(admin.user.isAdmin, true);
-  const dup = await c.post('/api/auth/signup', { username: 'chef', email: 'autre@exemple.fr', password: 'motdepasse1', birthdate: '2000-01-01', terms: true });
+  const dup = await c.post('/api/auth/signup', { username: 'chef', email: 'autre@exemple.fr', password: 'motdepasse1', birthdate: '2000-01-01', terms: true, phone: '06 99 00 00 01' });
   assert.equal(dup.status, 409);
   const avail = await c.get('/api/auth/username?u=chef');
   assert.equal(avail.data.ok, false);
