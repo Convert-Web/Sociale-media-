@@ -499,6 +499,17 @@ CREATE TABLE IF NOT EXISTS sms_log (
 );
 CREATE INDEX IF NOT EXISTS idx_sms_log_at ON sms_log(created_at);
 
+-- Pièces gagnées grâce aux invitations. Une ligne par numéro de téléphone (empreinte), gardée même
+-- après suppression du compte invité : un même numéro ne rapporte qu'une fois
+CREATE TABLE IF NOT EXISTS invite_rewards (
+  phone_hash  TEXT PRIMARY KEY,
+  inviter_id  INTEGER,
+  invitee_id  INTEGER,
+  coins       INTEGER NOT NULL,
+  created_at  INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_invite_rewards ON invite_rewards(inviter_id, created_at);
+
 -- Photos envoyées (stockées dans la base : les hébergeurs gratuits effacent leurs fichiers)
 CREATE TABLE IF NOT EXISTS media (
   id          TEXT PRIMARY KEY,
@@ -592,6 +603,10 @@ const COLUMNS = [
   ['media', 'owner_id', 'INTEGER'],
   // 1 : photo envoyée, pas encore publiée (effacée après 24 h)
   ['media', 'pending', 'INTEGER NOT NULL DEFAULT 0'],
+  // Part offerte (invitations) des pièces d'un compte, et de chaque cadeau : à distinguer des pièces
+  // achetées si les diamants sont un jour payés aux créateurs
+  ['users', 'bonus_coins', 'INTEGER NOT NULL DEFAULT 0'],
+  ['wallet_tx', 'bonus', 'INTEGER NOT NULL DEFAULT 0'],
 ];
 
 async function migrate(client) {
