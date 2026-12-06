@@ -154,6 +154,16 @@ CREATE TABLE IF NOT EXISTS messages (
 CREATE INDEX IF NOT EXISTS idx_messages_pair ON messages(sender_id, recipient_id, id);
 CREATE INDEX IF NOT EXISTS idx_messages_recipient ON messages(recipient_id, read_at);
 
+-- Réactions aux messages privés : une par personne et par message
+CREATE TABLE IF NOT EXISTS message_reactions (
+  message_id  INTEGER NOT NULL,
+  user_id     INTEGER NOT NULL,
+  emoji       TEXT NOT NULL,
+  created_at  INTEGER NOT NULL,
+  PRIMARY KEY (message_id, user_id)
+);
+CREATE INDEX IF NOT EXISTS idx_message_reactions_user ON message_reactions(user_id);
+
 -- Flammes des messages privés (une ligne par personne et par paire) : record, palier déjà fêté,
 -- rallumage déjà fêté, dernier rappel du soir
 CREATE TABLE IF NOT EXISTS flames (
@@ -249,6 +259,15 @@ CREATE TABLE IF NOT EXISTS video_views (
   PRIMARY KEY (post_id, user_id)
 );
 CREATE INDEX IF NOT EXISTS idx_video_views_user ON video_views(user_id);
+
+-- Partages : un par personne et par publication (le compteur ne se gonfle pas en boucle)
+CREATE TABLE IF NOT EXISTS post_shares (
+  post_id     INTEGER NOT NULL,
+  user_id     INTEGER NOT NULL,
+  created_at  INTEGER NOT NULL,
+  PRIMARY KEY (post_id, user_id)
+);
+CREATE INDEX IF NOT EXISTS idx_post_shares_user ON post_shares(user_id);
 
 -- Lectures par jour et par vidéo (statistiques des créateurs)
 CREATE TABLE IF NOT EXISTS view_days (
@@ -601,6 +620,21 @@ const COLUMNS = [
   ['payments', 'coins', 'INTEGER NOT NULL DEFAULT 0'],
   // Photos : compte qui les a envoyées (publication en plusieurs fois)
   ['media', 'owner_id', 'INTEGER'],
+  // Vues : dernière lecture comptée et dernier temps regardé relevé (compteurs non gonflables)
+  ['video_views', 'last_play_at', 'INTEGER'],
+  ['video_views', 'last_watch_at', 'INTEGER'],
+  // Stories : « j'aime » (vu par l'auteur dans la liste des vues)
+  ['story_views', 'liked_at', 'INTEGER'],
+  // Messages 2.0 : réponse à une story, réponse citée, message retiré pour tous, photo (servie
+  // aux deux personnes seulement), dernière modification (réaction, retrait) pour la relecture
+  ['messages', 'story_id', 'INTEGER'],
+  ['messages', 'reply_to', 'INTEGER'],
+  ['messages', 'deleted_at', 'INTEGER'],
+  ['messages', 'updated_at', 'INTEGER'],
+  ['messages', 'image', 'TEXT'],
+  ['messages', 'image_ratio', 'REAL'],
+  // Photo réservée à une conversation : jamais servie par l'adresse publique /media
+  ['media', 'private', 'INTEGER NOT NULL DEFAULT 0'],
   // 1 : photo envoyée, pas encore publiée (effacée après 24 h)
   ['media', 'pending', 'INTEGER NOT NULL DEFAULT 0'],
   // Part offerte (invitations) des pièces d'un compte, et de chaque cadeau : à distinguer des pièces
@@ -701,6 +735,7 @@ async function openDatabase({ url, authToken }) {
     CREATE INDEX IF NOT EXISTS idx_comments_parent ON comments(parent_id) WHERE parent_id IS NOT NULL;
     CREATE INDEX IF NOT EXISTS idx_messages_post ON messages(post_id) WHERE post_id IS NOT NULL;
     CREATE INDEX IF NOT EXISTS idx_messages_video ON messages(video_id) WHERE video_id IS NOT NULL;
+    CREATE INDEX IF NOT EXISTS idx_messages_updated ON messages(updated_at) WHERE updated_at IS NOT NULL;
     CREATE INDEX IF NOT EXISTS idx_notifications_comment ON notifications(comment_id) WHERE comment_id IS NOT NULL;
     CREATE INDEX IF NOT EXISTS idx_posts_journal ON posts(journal_id) WHERE journal_id IS NOT NULL;
     CREATE INDEX IF NOT EXISTS idx_posts_subject ON posts(subject_id, user_id) WHERE subject_id IS NOT NULL;

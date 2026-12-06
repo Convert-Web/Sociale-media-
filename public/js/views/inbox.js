@@ -6,6 +6,8 @@ import { h, icon, avatar, timeAgo, emptyState, spinner, toast, verifiedMark, scr
 import { followButton } from '../components/userlist.js';
 import { pickUser } from './messages.js';
 import { inviteFriends } from '../components/invite.js';
+import { storiesBar } from '../components/stories.js';
+import { recapBanner } from '../components/recap-entry.js';
 
 // « ta vidéo », « ta photo », « tes photos », « ta publication » selon la publication
 const what = (n) => ({ photo: 'ta photo', photos: 'tes photos', text: 'ta publication' })[n.post?.kind] || 'ta vidéo';
@@ -125,10 +127,16 @@ export async function inboxView(ctx) {
     h('a', { href, class: 'inbox-row' }, h('span', { class: `inbox-ic ${cls}` }, icon(ic)), h('span', { class: 'inbox-text' }, h('b', null, title), h('small', null, sub)), count ? h('span', { class: 'badge-count' }, count > 99 ? '99+' : String(count)) : icon('chevron', 'icon-sm'));
   const convs = h('div', { class: 'conv-list' }, spinner());
   const newBtn = h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Nouveau message', onclick: () => pickUser('Nouveau message', (u) => navigate(`/messages/${enc(u.username)}`)) }, icon('pen'));
+  // Stories des comptes suivis (et la sienne) en haut de la boîte
+  const stories = storiesBar();
+  ctx.onCleanup(() => stories.destroy?.());
   const root = h(
     'div',
     { class: 'page inbox' },
     h('header', { class: 'page-head' }, h('span', { class: 'icon-btn' }), h('h1', null, 'Boîte de réception'), newBtn),
+    stories,
+    // Décembre et janvier : le récap de l'année
+    recapBanner(),
     // Inviter des amis : en tête de la boîte, un toucher ouvre l'invitation à son nom
     h('button', { type: 'button', class: 'inbox-row invite-row', onclick: () => inviteFriends() }, h('span', { class: 'inbox-ic grad' }, icon('userPlus')), h('span', { class: 'inbox-text' }, h('b', null, 'Invite tes amis'), h('small', null, store.config?.inviteReward ? `Gagne ${store.config.inviteReward.coins} pièces par ami inscrit` : 'Envoie ton lien d’invitation')), icon('chevron', 'icon-sm')),
     row('/activite?type=followers', 'friends', 'blue', 'Nouveaux abonnés', 'Qui a commencé à te suivre', 0),
@@ -164,7 +172,10 @@ function preview(c) {
   const last = c.lastMessage;
   // Non lus derrière son propre dernier message : on annonce les nouveaux messages
   if (c.unread && last.fromMe) return `${c.unread > 9 ? '9+' : c.unread} nouveau${c.unread > 1 ? 'x' : ''} message${c.unread > 1 ? 's' : ''}`;
+  if (last.deleted) return last.fromMe ? 'Tu as retiré un message' : 'Message retiré';
+  if (last.story && !last.fromMe) return `A répondu à ta story : ${last.body}`;
   if (!last.body && last.video) return last.fromMe ? (last.seen ? 'Vu · Vidéo envoyée' : 'Tu as envoyé une vidéo') : '🎥 T’a envoyé une vidéo';
+  if (!last.body && last.image) return last.fromMe ? (last.seen ? 'Vu · Photo envoyée' : 'Tu as envoyé une photo') : '📷 T’a envoyé une photo';
   if (!last.body && last.post) return last.fromMe ? 'Tu as partagé une publication' : 'A partagé une publication';
   return `${last.fromMe ? (last.seen ? 'Vu · ' : 'Toi : ') : ''}${last.body}`;
 }

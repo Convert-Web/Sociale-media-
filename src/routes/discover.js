@@ -63,6 +63,8 @@ const SOUND_SELECT = `
   FROM ${VIEWER} CROSS JOIN sounds s
   LEFT JOIN users u ON u.id = s.author_id
   LEFT JOIN videos vd ON vd.id = s.video_id AND vd.complete = 1`;
+// Sons montrés : pas ceux d'un compte suspendu, ni d'un compte avec qui un blocage existe
+const SOUND_OK = `(u.id IS NULL OR (u.banned_at IS NULL AND NOT ${BLOCKED_WITH('u.id')}))`;
 
 module.exports = function discoverRoutes(ctx) {
   const r = express.Router();
@@ -142,7 +144,7 @@ module.exports = function discoverRoutes(ctx) {
     if (type === 'top' || type === 'sounds') {
       const limit = type === 'top' ? 3 : 20;
       const rows = await db.all(
-        `SELECT * FROM (${SOUND_SELECT} WHERE s.video_id IS NOT NULL AND (s.title GLOB ? OR u.display_name GLOB ? OR u.username LIKE ? ESCAPE '\\'))
+        `SELECT * FROM (${SOUND_SELECT} WHERE s.video_id IS NOT NULL AND ${SOUND_OK} AND (s.title GLOB ? OR u.display_name GLOB ? OR u.username LIKE ? ESCAPE '\\'))
          WHERE uses > 0 AND is_open = 1 ORDER BY uses DESC, id DESC LIMIT ? OFFSET ?`,
         vid(req), gl(q), gl(q), like(name), limit, offset,
       );
@@ -235,7 +237,7 @@ module.exports = function discoverRoutes(ctx) {
     const tab = req.query.tab === 'favorites' ? 'favorites' : 'popular';
     if (tab === 'favorites' && !req.user) return res.json({ sounds: [] });
     const rows = await db.all(
-      `SELECT * FROM (${SOUND_SELECT} WHERE s.video_id IS NOT NULL
+      `SELECT * FROM (${SOUND_SELECT} WHERE s.video_id IS NOT NULL AND ${SOUND_OK}
          ${tab === 'favorites' ? 'AND s.id IN (SELECT sound_id FROM sound_favorites WHERE user_id = v.id)' : ''}
          ${q ? `AND (s.title GLOB ? OR u.display_name GLOB ?)` : ''})
        WHERE mime IS NOT NULL AND is_open = 1 ${tab === 'popular' ? 'AND uses > 0' : ''}
@@ -246,9 +248,10 @@ module.exports = function discoverRoutes(ctx) {
   });
 
   // Un son : ouvert au spectateur, ou au moins utilisé par une publication qu'il peut voir
+  // (jamais celui d'un compte suspendu ou avec qui un blocage existe)
   async function findSound(req) {
     const id = intParam(req.params.id);
-    const row = id && (await db.get(`${SOUND_SELECT} WHERE s.id = ?`, vid(req), id));
+    const row = id && (await db.get(`${SOUND_SELECT} WHERE s.id = ? AND ${SOUND_OK}`, vid(req), id));
     if (!row) fail(404, 'Ce son est introuvable.');
     if (!row.is_open) {
       const used = await db.get(`SELECT 1 AS x FROM ${VIEWER} CROSS JOIN posts p JOIN users u ON u.id = p.user_id WHERE p.sound_id = ? AND ${VISIBLE} LIMIT 1`, vid(req), id);

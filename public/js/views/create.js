@@ -15,6 +15,7 @@ import { recorderMime, extFor, loadVideoBlob, mixSound, duet as composeDuet, sti
 import { attachMentions } from '../components/mentions.js';
 import { toggle, PRIVACY } from '../components/postedit.js';
 import { saveDraft, listDrafts, deleteDraft, getDraft, countDrafts } from '../drafts.js';
+import { openComposer as openStoryComposer } from '../components/stories.js';
 
 const BGS = ['violet', 'rose', 'ocean', 'soleil', 'menthe', 'nuit', 'feu', 'ciel'];
 const MAX_PHOTOS = 20;
@@ -709,7 +710,7 @@ export async function createView(ctx) {
         photoStep();
       }
     });
-    const importBtn = h('label', { class: 'cam-import', role: 'button' }, h('span', { class: 'cam-import-ic' }, icon('photo')), h('small', null, 'Importer'), fileInput);
+    const importBtn = h('button', { type: 'button', class: 'cam-import', onclick: () => fileInput.click() }, h('span', { class: 'cam-import-ic' }, icon('photo')), h('small', null, 'Importer'));
     const draftsBtn = h('button', { type: 'button', class: 'cam-import', hidden: true, onclick: () => openDrafts() }, h('span', { class: 'cam-import-ic' }, icon('pen')), h('small', null, 'Brouillons'));
     countDrafts().then((n) => (draftsBtn.hidden = !n || Boolean(S.kind)));
 
@@ -769,6 +770,8 @@ export async function createView(ctx) {
     // Durées et modes
     const modeTabs = h('div', { class: 'cam-modes' });
     const modes = [
+      // Story 24 h : photo, vidéo ou texte (pas pour un Duo, un Stitch ou une réponse)
+      ...(!S.kind && !S.subject && !S.actu ? [['story', 'Story']] : []),
       ...(maxSeconds() >= 180 ? [['180', duration(180).replace(':00', ' min')]] : []),
       ['60', '60 s'],
       ['15', '15 s'],
@@ -778,6 +781,7 @@ export async function createView(ctx) {
     const paintModes = () => modeTabs.replaceChildren(...modes.map(([k, label]) => h('button', { type: 'button', class: `cam-mode${String(S.maxDur) === k && S.mode === 'video' ? ' on' : ''}`, onclick: () => {
       if (k === 'photo') return fileInput.setAttribute('accept', 'image/*'), fileInput.click(), fileInput.setAttribute('accept', 'video/*,image/*');
       if (k === 'text') return textStep();
+      if (k === 'story') return openStoryComposer();
       S.mode = 'video';
       S.maxDur = Number(k);
       paintModes();
@@ -794,7 +798,7 @@ export async function createView(ctx) {
         ? h('div', { class: 'cam-kind cam-actu' }, icon('newspaper', 'icon-sm'), h('span', null, `Ta réaction à : ${S.actu.title}`))
         : null;
     const el = h('div', { class: 'cam' }, camBox, status, countdown, bar, timeEl, top, kindNote, side,
-      h('div', { class: 'cam-bottom' }, zoomBar, h('div', { class: 'cam-row' }, h('span', { class: 'cam-slot' }, draftsBtn), redoBtn, recordBtn, doneBtn, h('span', { class: 'cam-slot' }, importBtn)), modeTabs));
+      h('div', { class: 'cam-bottom' }, zoomBar, h('div', { class: 'cam-row' }, h('span', { class: 'cam-slot' }, draftsBtn), redoBtn, recordBtn, doneBtn, h('span', { class: 'cam-slot' }, fileInput, importBtn)), modeTabs));
     applyFilter();
     paintBar();
     openCamera();

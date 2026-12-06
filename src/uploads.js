@@ -104,8 +104,9 @@ function mediaHandler(ctx) {
     if (!m) return next();
     let item = ctx.mediaCache.get(m[1]);
     if (!item) {
-      const row = await ctx.db.get('SELECT mime, data FROM media WHERE id = ?', m[1]);
-      if (!row) return next();
+      const row = await ctx.db.get('SELECT mime, data, private FROM media WHERE id = ?', m[1]);
+      // Photo envoyée en message : seulement par /media/dm (les deux personnes de la conversation)
+      if (!row || row.private) return next();
       item = { mime: row.mime, data: Buffer.from(row.data) };
       ctx.mediaCache.set(m[1], item);
     }

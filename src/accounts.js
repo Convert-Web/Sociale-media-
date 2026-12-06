@@ -29,6 +29,7 @@ async function deletePostIn(t, postId) {
   await t.run('DELETE FROM post_tags WHERE post_id = ?', postId);
   await t.run('DELETE FROM bookmarks WHERE post_id = ?', postId);
   await t.run('DELETE FROM reposts WHERE post_id = ?', postId);
+  await t.run('DELETE FROM post_shares WHERE post_id = ?', postId);
   await t.run('DELETE FROM not_interested WHERE post_id = ?', postId);
   await t.run("DELETE FROM reports WHERE target_type = 'post' AND target_id = ?", postId);
   await t.run(`DELETE FROM reports WHERE target_type = 'comment' AND target_id IN (${comments})`, postId);
@@ -84,10 +85,11 @@ async function deleteUser(ctx, userId) {
     await t.run(`DELETE FROM comments WHERE parent_id IN (${mine})`, userId);
     await t.run('DELETE FROM comments WHERE user_id = ?', userId);
     await t.run('DELETE FROM username_history WHERE user_id = ?', userId);
-  await t.run('DELETE FROM presence WHERE user_id = ?', userId);
+    await t.run('DELETE FROM presence WHERE user_id = ?', userId);
     await t.run('DELETE FROM likes WHERE user_id = ?', userId);
     await t.run('DELETE FROM bookmarks WHERE user_id = ?', userId);
     await t.run('DELETE FROM reposts WHERE user_id = ?', userId);
+    await t.run('DELETE FROM post_shares WHERE user_id = ?', userId);
     await t.run('DELETE FROM video_views WHERE user_id = ?', userId);
     await t.run('DELETE FROM not_interested WHERE user_id = ? OR author_id = ?', userId, userId);
     await t.run('DELETE FROM interests WHERE user_id = ?', userId);
@@ -116,8 +118,13 @@ async function deleteUser(ctx, userId) {
     for (const v of await t.all('SELECT poster FROM videos WHERE owner_id = ? AND poster IS NOT NULL', userId)) media.push(v.poster);
     await t.run('DELETE FROM video_chunks WHERE video_id IN (SELECT id FROM videos WHERE owner_id = ?)', userId);
     await t.run('DELETE FROM videos WHERE owner_id = ?', userId);
+    // Photos envoyées mais jamais publiées
+    await t.run('DELETE FROM media WHERE owner_id = ?', userId);
     await t.run('DELETE FROM notifications WHERE user_id = ? OR actor_id = ?', userId, userId);
     await t.run('DELETE FROM follows WHERE follower_id = ? OR followee_id = ?', userId, userId);
+    // Messages : photos envoyées, réactions, puis les messages eux-mêmes
+    for (const msg of await t.all('SELECT image FROM messages WHERE (sender_id = ? OR recipient_id = ?) AND image IS NOT NULL', userId, userId)) media.push(msg.image);
+    await t.run('DELETE FROM message_reactions WHERE user_id = ? OR message_id IN (SELECT id FROM messages WHERE sender_id = ? OR recipient_id = ?)', userId, userId, userId);
     await t.run('DELETE FROM messages WHERE sender_id = ? OR recipient_id = ?', userId, userId);
     await t.run('DELETE FROM flames WHERE user_id = ? OR other_id = ?', userId, userId);
     await t.run('DELETE FROM sessions WHERE user_id = ?', userId);

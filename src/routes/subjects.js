@@ -143,14 +143,27 @@ module.exports = function subjectRoutes(ctx) {
 
   // ── Tâche planifiée de 19 h (Vercel Cron) : Or d'hier, sujet du jour, notification à tous ──
   r.get('/cron/subject', async (req, res) => {
-    if (config.cronSecret && req.get('authorization') !== `Bearer ${config.cronSecret}`) fail(401, 'Accès refusé.');
+    const authorized = Boolean(config.cronSecret) && req.get('authorization') === `Bearer ${config.cronSecret}`;
+    if (config.cronSecret && !authorized) fail(401, 'Accès refusé.');
     res.setHeader('Cache-Control', 'no-store');
+    // Sans CRON_SECRET, l'adresse reste ouverte (la tâche de Vercel l'appelle sans clé) :
+    // un passage au plus toutes les 5 minutes, pour qu'on ne puisse pas la faire tourner en boucle
+    if (!authorized) {
+      const now = Date.now();
+      const last = Number((await ctx.db.get("SELECT value FROM settings WHERE key = 'cron:last'"))?.value) || 0;
+      if (now - last < 5 * 60e3) return res.json({ skipped: true });
+      await ctx.db.run("INSERT INTO settings (key, value) VALUES ('cron:last', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", String(now));
+    }
     const out = await S.tick(ctx);
-    // Rappel du soir des flammes : elles s'éteignent à minuit, ou peuvent encore être rallumées
-    out.flames = await require('../flames').reminders(ctx).catch((err) => {
-      console.warn('[flammes] rappels impossibles :', err.message);
-      return 0;
-    });
+    // Rappel du soir des flammes (elles s'éteignent à minuit, ou peuvent encore être rallumées) :
+    // jamais avant 19 h, heure de Paris, même si la tâche est appelée plus tôt
+    const F = require('../flames');
+    out.flames = F.parisHour(Date.now()) >= 19
+      ? await F.reminders(ctx).catch((err) => {
+        console.warn('[flammes] rappels impossibles :', err.message);
+        return 0;
+      })
+      : 0;
     res.json(out);
   });
 
