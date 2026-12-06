@@ -2,7 +2,7 @@
 // arrive sur une page d'entrée à ton nom ; à son inscription, elle te suit et tu es prévenu.
 import { api } from '../api.js';
 import { store } from '../store.js';
-import { h, icon, avatar, toast } from '../dom.js';
+import { h, icon, avatar, toast, num } from '../dom.js';
 import { openSheet } from './sheet.js';
 
 // Invitation reçue (lien ouvert) : gardée 7 jours, le temps de créer son compte
@@ -48,8 +48,14 @@ export function inviteFriends() {
   const text = inviteText();
   const full = `${text} ${url}`;
   const app = (cls, ic, label, href) => h('a', { class: `share-app ${cls}`, href, target: '_blank', rel: 'noopener' }, h('span', { class: 'share-app-ic' }, icon(ic)), h('span', null, label));
+  const reward = store.config?.inviteReward;
+  const earned = h('p', { class: 'invite-earned', hidden: true });
   const already = h('div', { class: 'invite-done', hidden: true });
   api.get('/api/me/invites').then((d) => {
+    if (d.earned) {
+      earned.hidden = false;
+      earned.textContent = `Déjà gagné grâce à tes invitations : ${num(d.earned)} pièces`;
+    }
     if (!d.count) return;
     already.hidden = false;
     already.replaceChildren(h('span', { class: 'invite-faces' }, d.users.slice(0, 4).map((u) => avatar(u, 'xs'))), h('span', null, d.count > 1 ? `${d.count} amis t’ont déjà rejoint grâce à toi` : '1 ami t’a déjà rejoint grâce à toi'));
@@ -59,6 +65,10 @@ export function inviteFriends() {
       h('span', { class: 'invite-me' }, avatar(store.user, 'lg')),
       h('b', null, 'Invite tes amis'),
       h('p', null, 'Ils arrivent sur une page à ton nom et te suivent dès leur inscription.')),
+    reward ? h('div', { class: 'invite-reward' },
+      h('b', null, icon('coin', 'icon-sm'), `+${num(reward.coins)} pièces par ami qui crée son compte`),
+      h('small', null, `Pour offrir des cadeaux en LIVE. Jusqu’à ${reward.perDay} amis récompensés par jour, ${reward.max} au total.`),
+      earned) : null,
     already,
     h('button', { type: 'button', class: 'btn btn-primary btn-lg btn-block', onclick: async () => {
       if (navigator.share) {

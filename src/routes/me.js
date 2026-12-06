@@ -109,7 +109,8 @@ module.exports = function meRoutes(ctx) {
       req.user.id,
     );
     const { n } = await db.get('SELECT COUNT(*) AS n FROM users WHERE referrer_id = ? AND banned_at IS NULL', req.user.id);
-    res.json({ count: n, users: rows.map((r) => ({ id: r.user_id, username: r.username, displayName: r.display_name, avatar: r.avatar || null, verified: Boolean(r.verified_at) })) });
+    const reward = await db.get('SELECT COUNT(*) AS rewarded, COALESCE(SUM(coins), 0) AS earned FROM invite_rewards WHERE inviter_id = ?', req.user.id);
+    res.json({ count: n, rewarded: reward.rewarded, earned: reward.earned, users: rows.map((r) => ({ id: r.user_id, username: r.username, displayName: r.display_name, avatar: r.avatar || null, verified: Boolean(r.verified_at) })) });
   });
 
   r.get('/me/requests', async (req, res) => {

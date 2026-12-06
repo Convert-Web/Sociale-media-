@@ -119,6 +119,8 @@ instantanément (Server-Sent Events).
 - **Téléphone** : un numéro est demandé à l'inscription (un compte par numéro, seule une empreinte
   est conservée). Pour prouver qu'il appartient à la personne, active la vérification par SMS :
   `SMS_VERIFICATION=1`, `BREVO_API_KEY` et des crédits SMS Brevo (payants).
+- **Invitations** : quand un ami crée son compte avec ton lien, tu gagnes des pièces (20 par défaut,
+  5 amis par jour et 50 au total ; `INVITE_REWARD_COINS`, `INVITE_REWARD_DAILY`, `INVITE_REWARD_MAX`).
 - **LIVE** : un serveur TURN (`TURN_URL`, `TURN_USERNAME`, `TURN_CREDENTIAL`) rend le direct fiable sur tous les réseaux.
 - **Informations légales** : Administration → Légal (éditeur, SIREN, médiateur…).
 - **Démo** : retire le contenu de démonstration (Administration → Démo) avant d'ouvrir au public.

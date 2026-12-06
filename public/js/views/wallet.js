@@ -4,6 +4,7 @@ import { api } from '../api.js';
 import { store } from '../store.js';
 import { navigate, safePath } from '../router.js';
 import { h, icon, money, num, timeAgo, toast, modal, emptyState, deName } from '../dom.js';
+import { inviteFriends } from '../components/invite.js';
 
 export async function walletView(ctx) {
   ctx.title = 'Portefeuille — AURUM';
@@ -66,8 +67,10 @@ export async function walletView(ctx) {
     if (t.kind === 'purchase') return `Recharge de ${num(t.coins)} ${t.coins > 1 ? 'pièces' : 'pièce'}`;
     if (t.kind === 'gift_sent') return `${t.gift ? `${t.gift.emoji} ${t.gift.name}` : 'Cadeau'}${t.count > 1 ? ` ×${t.count}` : ''} envoyé${t.other ? ` à ${t.other.displayName}` : ''}`;
     if (t.kind === 'gift_received') return `${t.gift ? `${t.gift.emoji} ${t.gift.name}` : 'Cadeau'}${t.count > 1 ? ` ×${t.count}` : ''} reçu${t.other ? ` ${deName(t.other.displayName)}` : ''}`;
+    if (t.kind === 'invite_bonus') return t.other ? `Invitation : ${t.other.displayName} a rejoint AURUM` : 'Invitation acceptée';
     return t.kind;
   };
+  const reward = store.config?.inviteReward;
   const historyEl = w.history.length
     ? h('div', { class: 'set-card' }, w.history.map((t) => h('div', { class: 'tx' }, h('span', { class: 'tx-text' }, label(t), h('small', null, timeAgo(t.createdAt))), h('b', { class: t.coins < 0 ? 'neg' : 'pos' }, t.coins ? `${t.coins > 0 ? '+' : '−'}${num(Math.abs(t.coins))} ${Math.abs(t.coins) > 1 ? 'pièces' : 'pièce'}` : `+${num(t.diamonds)} 💎`))))
     : h('p', { class: 'muted small pad' }, 'Aucune opération pour l’instant.');
@@ -79,6 +82,9 @@ export async function walletView(ctx) {
     h('div', { class: 'balance-cards' },
       h('div', { class: 'balance coins' }, h('small', null, 'Pièces'), h('div', { class: 'balance-num' }, icon('coin'), coins), h('p', null, 'Pour offrir des cadeaux pendant les LIVE.')),
       h('div', { class: 'balance diamonds' }, h('small', null, 'Diamants reçus'), h('div', { class: 'balance-num' }, icon('diamond'), h('b', null, num(w.diamonds))), h('p', null, `Valeur indicative : ${money(w.diamondsValueCents, w.currency)}`))),
+    reward ? h('section', { class: 'set-group' }, h('h2', null, 'Gagner des pièces'),
+      h('button', { type: 'button', class: 'btn btn-primary btn-block', onclick: () => inviteFriends() }, icon('userPlus', 'icon-sm'), `Inviter un ami : +${num(reward.coins)} pièces`),
+      h('p', { class: 'muted small wallet-note' }, 'Les pièces arrivent dès que ton ami a créé son compte avec ton lien.')) : null,
     h('section', { class: 'set-group' }, h('h2', null, 'Recharger'), packs, !w.stripe && !w.demo ? h('p', { class: 'muted small' }, 'Les recharges s’ouvriront dès que le paiement en ligne sera configuré.') : null),
     h('section', { class: 'set-group' }, h('h2', null, 'Cadeaux du LIVE'), gifts),
     h('section', { class: 'set-group' }, h('h2', null, 'Historique'), historyEl),

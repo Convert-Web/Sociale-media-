@@ -9,6 +9,7 @@ const { learn, SIGNALS } = require('../feed');
 const { assertClean } = require('../contentFilter');
 const { CATEGORIES } = require('../catalog');
 const phones = require('../phone');
+const { rewardInvite } = require('../wallet');
 
 function validatePassword(pw) {
   if (typeof pw !== 'string' || pw.length < 8) fail(400, 'Le mot de passe doit contenir au moins 8 caractères.', 'PASSWORD_WEAK');
@@ -52,6 +53,7 @@ module.exports = function authRoutes(ctx) {
         currency: config.currency,
         stripeEnabled: Boolean(ctx.stripe),
         phoneVerification: Boolean(config.phone?.verify),
+        inviteReward: config.invite.coins && config.invite.perDay && config.invite.max ? config.invite : null,
         demoPayments: config.demoPayments,
         categories: CATEGORIES,
       },
@@ -148,7 +150,11 @@ module.exports = function authRoutes(ctx) {
       await db.run('UPDATE users SET referrer_id = ? WHERE id = ?', inviter.id, lastInsertRowid);
       await db.run('INSERT OR IGNORE INTO follows (follower_id, followee_id, created_at) VALUES (?, ?, ?)', lastInsertRowid, inviter.id, Date.now());
       await learn(ctx, Number(lastInsertRowid), { author: inviter.id, tags: [] }, SIGNALS.follow).catch(() => {});
-      await notify(ctx, { userId: inviter.id, actorId: Number(lastInsertRowid), type: 'invite_joined' });
+      const earned = await rewardInvite(ctx, { inviterId: inviter.id, inviteeId: Number(lastInsertRowid), phoneHash }).catch((err) => {
+        console.error('[invitation] récompense impossible :', err.message);
+        return 0;
+      });
+      await notify(ctx, { userId: inviter.id, actorId: Number(lastInsertRowid), type: 'invite_joined', body: earned ? String(earned) : null });
     }
     await createSession(ctx, res, lastInsertRowid);
     const user = await db.get('SELECT * FROM users WHERE id = ?', lastInsertRowid);

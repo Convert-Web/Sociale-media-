@@ -107,6 +107,9 @@ async function deleteUser(ctx, userId) {
     await t.run('DELETE FROM live_viewers WHERE user_id = ? OR live_id IN (SELECT id FROM lives WHERE user_id = ?)', userId, userId);
     await t.run('DELETE FROM live_signals WHERE live_id IN (SELECT id FROM lives WHERE user_id = ?)', userId);
     await t.run('DELETE FROM lives WHERE user_id = ?', userId);
+    // Récompenses d'invitation : l'empreinte du numéro reste (un numéro ne rapporte qu'une fois)
+    await t.run('UPDATE invite_rewards SET inviter_id = NULL WHERE inviter_id = ?', userId);
+    await t.run('UPDATE invite_rewards SET invitee_id = NULL WHERE invitee_id = ?', userId);
     await t.run('DELETE FROM wallet_tx WHERE user_id = ?', userId);
     await t.run('UPDATE wallet_tx SET other_id = NULL WHERE other_id = ?', userId);
     // Vidéos envoyées mais pas publiées
