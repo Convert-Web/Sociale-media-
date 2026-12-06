@@ -82,24 +82,25 @@ async function buildRecap(ctx, user, year) {
   const to = yearStart(year + 1);
   const span = [from, to];
   const [watch, creators, tags, given, posts, received, followers, top, sent, friend, flame, lives] = await Promise.all([
-    // Vidéos des autres regardées pour la première fois cette année
+    // Vidéos des autres regardées pour la première fois cette année (une lecture d'au moins une
+    // seconde : un passage plus court n'est pas compté)
     db.get(
       `SELECT COUNT(*) AS videos, COALESCE(SUM(vv.watch_ms), 0) AS ms, COUNT(DISTINCT ${parisDay('vv.created_at', year)}) AS days
        FROM video_views vv JOIN posts p ON p.id = vv.post_id
-       WHERE vv.user_id = ? AND vv.created_at >= ? AND vv.created_at < ? AND p.user_id != ?`,
+       WHERE vv.user_id = ? AND vv.plays > 0 AND vv.created_at >= ? AND vv.created_at < ? AND p.user_id != ?`,
       me, ...span, me,
     ),
     // Comptes les plus regardés (le temps compte, et chaque vidéo vaut 15 secondes)
     db.all(
       `SELECT p.user_id, COUNT(*) AS videos, COALESCE(SUM(vv.watch_ms), 0) AS ms
        FROM video_views vv JOIN posts p ON p.id = vv.post_id
-       WHERE vv.user_id = ? AND vv.created_at >= ? AND vv.created_at < ? AND p.user_id != ? AND ${SHOWN('p.user_id')}
+       WHERE vv.user_id = ? AND vv.plays > 0 AND vv.created_at >= ? AND vv.created_at < ? AND p.user_id != ? AND ${SHOWN('p.user_id')}
        GROUP BY p.user_id ORDER BY COALESCE(SUM(vv.watch_ms), 0) + COUNT(*) * 15000 DESC, p.user_id ASC LIMIT 3`,
       me, ...span, me, me, me,
     ),
     db.all(
       `SELECT MIN(pt.tag) AS tag, COUNT(*) AS n FROM video_views vv JOIN post_tags pt ON pt.post_id = vv.post_id
-       WHERE vv.user_id = ? AND vv.created_at >= ? AND vv.created_at < ?
+       WHERE vv.user_id = ? AND vv.plays > 0 AND vv.created_at >= ? AND vv.created_at < ?
        GROUP BY lower(pt.tag) ORDER BY n DESC, lower(pt.tag) ASC LIMIT 3`,
       me, ...span,
     ),

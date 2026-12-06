@@ -27,15 +27,20 @@ const num = (v, min, max, d) => (Number.isFinite(Number(v)) ? Math.min(max, Math
 // Compteurs des visiteurs sans compte (vues, temps regardé, partages) : une fois par adresse et par
 // vidéo sur une période, pour qu'un script ne puisse pas les gonfler à volonté
 const guestHits = new Map();
-function guestOnce(req, key, ms) {
-  const k = `${req.ip}|${key}`;
-  const now = Date.now();
-  const last = guestHits.get(k);
-  if (last && now - last < ms) return false;
+const guestKey = (req, key) => `${req.ip}|${key}`;
+function guestMark(req, key, now = Date.now()) {
   if (guestHits.size > 50000) guestHits.clear();
-  guestHits.set(k, now);
+  guestHits.set(guestKey(req, key), now);
+}
+function guestOnce(req, key, ms) {
+  const now = Date.now();
+  const last = guestHits.get(guestKey(req, key));
+  if (last && now - last < ms) return false;
+  guestMark(req, key, now);
   return true;
 }
+// Dernier passage noté pour cette adresse (0 : aucun)
+const guestLast = (req, ...keys) => Math.max(0, ...keys.map((k) => guestHits.get(guestKey(req, k)) || 0));
 const PLAY_GAP = 30e3; // une lecture comptée au plus toutes les 30 s par personne et par vidéo
 
 // Effets de la vidéo : filtre, textes et autocollants posés par-dessus (positions de 0 à 1)
@@ -347,7 +352,9 @@ module.exports = function postRoutes(ctx) {
     res.json({ views });
   });
 
-  // Temps regardé en quittant une vidéo : nourrit l'algorithme et les statistiques du créateur
+  // Temps regardé en quittant une vidéo : nourrit l'algorithme et les statistiques du créateur.
+  // Les lectures, elles, ne sont comptées que par /view (l'application l'appelle aussi à chaque
+  // relecture) : un passage de moins d'une seconde n'est pas une vue
   r.post('/posts/:id/watch', async (req, res) => {
     const post = await findVisible(req);
     const { id } = post;
@@ -357,23 +364,27 @@ module.exports = function postRoutes(ctx) {
     const now = Date.now();
     // Son propre temps de visionnage ne compte pas dans ses statistiques de créateur
     if (req.user && req.user.id === post.user_id) return res.json({ ok: true });
-    // Temps compté : jamais plus que le temps écoulé depuis la lecture (ou le dernier relevé)
+    // Temps compté : jamais plus que le temps écoulé depuis la lecture ou le dernier relevé (une
+    // minute au plus sans lecture connue) ; sans compte, d'après les passages de la même adresse
+    let since;
     if (req.user) {
       const prev = await db.get('SELECT last_play_at, last_watch_at FROM video_views WHERE post_id = ? AND user_id = ?', id, req.user.id);
-      const since = Math.max(prev?.last_play_at || 0, prev?.last_watch_at || 0);
-      ms = since ? Math.min(ms, Math.max(0, now - since)) : Math.min(ms, 60e3);
-      loops = Math.min(loops, Math.floor(ms / 2000));
-      if (prev) await db.run('UPDATE video_views SET last_watch_at = ? WHERE post_id = ? AND user_id = ?', now, id, req.user.id);
-    } else if (!guestOnce(req, `w${id}`, 5e3)) {
-      return res.json({ ok: true });
+      since = Math.max(prev?.last_play_at || 0, prev?.last_watch_at || 0);
+    } else {
+      since = guestLast(req, `v${id}`, `w${id}`);
+      guestMark(req, `w${id}`, now);
     }
-    await db.run('INSERT INTO view_days (post_id, day, watch_ms) VALUES (?, ?, ?) ON CONFLICT(post_id, day) DO UPDATE SET watch_ms = watch_ms + excluded.watch_ms', id, dayOf(now), ms);
-    if (req.user && req.user.id !== post.user_id) {
+    ms = since ? Math.min(ms, Math.max(0, now - since)) : Math.min(ms, 60e3);
+    loops = Math.min(loops, Math.floor(ms / 2000));
+    if (ms > 0) {
+      await db.run('INSERT INTO view_days (post_id, day, watch_ms) VALUES (?, ?, ?) ON CONFLICT(post_id, day) DO UPDATE SET watch_ms = watch_ms + excluded.watch_ms', id, dayOf(now), ms);
+    }
+    if (req.user) {
       await db.run(
-        `INSERT INTO video_views (post_id, user_id, created_at, plays, watch_ms, ratio, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO video_views (post_id, user_id, created_at, plays, watch_ms, ratio, updated_at, last_watch_at) VALUES (?, ?, ?, 0, ?, ?, ?, ?)
          ON CONFLICT(post_id, user_id) DO UPDATE SET watch_ms = watch_ms + excluded.watch_ms, ratio = MAX(ratio, excluded.ratio),
-           plays = plays + ?, updated_at = excluded.updated_at`,
-        id, req.user.id, now, Math.max(1, loops), ms, Math.min(1, ratio + loops), now, loops,
+           updated_at = excluded.updated_at, last_watch_at = excluded.last_watch_at`,
+        id, req.user.id, now, ms, Math.min(1, ratio + loops), now, now,
       );
       if (loops > 0 || ratio >= 0.9) await learn(ctx, req.user.id, id, SIGNALS.completed + Math.min(3, loops) * 0.5);
       else if (ratio >= 0.5) await learn(ctx, req.user.id, id, SIGNALS.half);

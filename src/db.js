@@ -260,7 +260,6 @@ CREATE TABLE IF NOT EXISTS video_views (
 );
 CREATE INDEX IF NOT EXISTS idx_video_views_user ON video_views(user_id);
 
--- Lectures par jour et par vidéo (statistiques des créateurs)
 -- Partages : un par personne et par publication (le compteur ne se gonfle pas en boucle)
 CREATE TABLE IF NOT EXISTS post_shares (
   post_id     INTEGER NOT NULL,
@@ -270,6 +269,7 @@ CREATE TABLE IF NOT EXISTS post_shares (
 );
 CREATE INDEX IF NOT EXISTS idx_post_shares_user ON post_shares(user_id);
 
+-- Lectures par jour et par vidéo (statistiques des créateurs)
 CREATE TABLE IF NOT EXISTS view_days (
   post_id   INTEGER NOT NULL,
   day       TEXT NOT NULL,
