@@ -63,7 +63,8 @@ discrète autour des lettres et des icônes. Titres en Bricolage Grotesque, text
   messages), compte bloqué après des essais de mot de passe ratés, e-mails jetables refusés,
   filtre des propos.
 - **Accessibilité** : contrastes AA (4,5:1) en thème clair et sombre, textes de remplacement des
-  images, libellés des champs et des boutons ; audit axe-core sans aucune erreur sur 21 pages.
+  images, libellés des champs et des boutons ; audit axe-core sur 48 pages, en clair, en sombre et
+  sans compte : aucune erreur, sauf le zoom désactivé exprès (l'affichage est verrouillé comme une appli).
 - **Référencement** : titre et description par page, aperçu des liens (Open Graph, X/Twitter)
   avec adresses complètes, propre à chaque lien partagé (page servie par le serveur, image
   1200 × 630 de moins de 300 Ko gardée par le CDN), `robots.txt`, `sitemap.xml`, vraie page 404.

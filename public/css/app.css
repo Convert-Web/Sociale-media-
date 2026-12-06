@@ -16,6 +16,9 @@
   --bg-2: #eeebe5;
   --bg-3: #e4e0d8;
   --card: #ffffff;
+  /* Cartes noires (sujet du jour, récap) : noires en clair, posées comme les autres cartes en sombre */
+  --ink-card: #0b0a10;
+  --ink-card-line: transparent;
   --fg: #15131c;
   --fg-2: #403d4b;
   --muted: #625e6c; /* contraste AA (4,5:1) même sur les fonds gris clair */
@@ -67,6 +70,8 @@
     --bg-2: #15131c;
     --bg-3: #201d2a;
     --card: #16141e;
+    --ink-card: #16141e;
+    --ink-card-line: #272433;
     --fg: #f5f3fa;
     --fg-2: #cdc8d8;
     --muted: #938da4;
@@ -94,6 +99,8 @@
   --bg-2: #15131c;
   --bg-3: #201d2a;
   --card: #16141e;
+  --ink-card: #16141e;
+  --ink-card-line: #272433;
   --fg: #f5f3fa;
   --fg-2: #cdc8d8;
   --muted: #938da4;
@@ -1040,6 +1047,9 @@ input[type='range'] {
   /* Textes et icônes sur la vidéo : une ombre serrée et un halo léger autour de chaque lettre */
   --on-video-text: 0 0 2px rgba(0, 0, 0, 0.45), 0 1px 3px rgba(0, 0, 0, 0.5), 0 0 14px rgba(0, 0, 0, 0.38);
   --on-video-icon: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.6)) drop-shadow(0 0 7px rgba(0, 0, 0, 0.32));
+  /* Même ombre en deux temps, pour les textes coupés par leur bloc (voir .info-text) */
+  --on-video-text-tight: 0 0 2px rgba(0, 0, 0, 0.45), 0 1px 3px rgba(0, 0, 0, 0.5);
+  --on-video-halo: drop-shadow(0 0 7px rgba(0, 0, 0, 0.38));
 }
 .feed-top {
   position: absolute;
@@ -1600,6 +1610,18 @@ input[type='range'] {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+/* Textes coupés (points de suspension, légende sur deux lignes, compteurs) : ombre serrée sur les
+   lettres, et le halo dessiné après la découpe ; sinon il s'arrête net au bord du bloc et laisse des
+   pavés gris sur les vidéos claires */
+.info-user b,
+.info-meta,
+.info-text,
+.info-chip > span,
+.info-sound span,
+.act small {
+  text-shadow: var(--on-video-text-tight);
+  filter: var(--on-video-halo);
 }
 .see-translation {
   color: rgba(127, 127, 140, 0.95);
@@ -8294,7 +8316,8 @@ body.has-player .main {
   margin-top: 4px;
   padding: 22px 18px 18px;
   border-radius: 24px;
-  background: #0b0a10;
+  background: var(--ink-card);
+  box-shadow: inset 0 0 0 1px var(--ink-card-line);
   color: #fff;
 }
 .subject-date {
@@ -9730,7 +9753,8 @@ body.has-player .main {
   margin: 6px 0 8px;
   padding: 12px 14px;
   border-radius: 18px;
-  background: #0b0a10;
+  background: var(--ink-card);
+  box-shadow: inset 0 0 0 1px var(--ink-card-line);
   color: #fff;
   text-decoration: none;
 }
