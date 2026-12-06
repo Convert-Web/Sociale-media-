@@ -58,16 +58,19 @@ async function sendGift(ctx, { from, toId, giftId, count = 1, liveId = null, pos
   const cost = gift.coins * n;
   const now = Date.now();
   const result = await ctx.db.transaction(async (t) => {
-    const { changes } = await t.run('UPDATE users SET coins = coins - ? WHERE id = ? AND coins >= ?', cost, from.id, cost);
+    // Les pièces offertes sont dépensées en premier ; leur part est notée avec le cadeau
+    const before = await t.get('SELECT bonus_coins FROM users WHERE id = ?', from.id);
+    const bonus = Math.min(before?.bonus_coins || 0, cost);
+    const { changes } = await t.run('UPDATE users SET coins = coins - ?, bonus_coins = bonus_coins - ? WHERE id = ? AND coins >= ?', cost, bonus, from.id, cost);
     if (!changes) fail(402, 'Tu n’as pas assez de pièces. Recharge ton portefeuille.', 'NO_COINS');
     await t.run('UPDATE users SET diamonds = diamonds + ? WHERE id = ?', cost, toId);
     await t.run(
-      'INSERT INTO wallet_tx (user_id, kind, coins, other_id, live_id, post_id, gift, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-      from.id, 'gift_sent', -cost, toId, liveId, postId, `${gift.id}x${n}`, now,
+      'INSERT INTO wallet_tx (user_id, kind, coins, other_id, live_id, post_id, gift, bonus, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      from.id, 'gift_sent', -cost, toId, liveId, postId, `${gift.id}x${n}`, bonus, now,
     );
     await t.run(
-      'INSERT INTO wallet_tx (user_id, kind, diamonds, other_id, live_id, post_id, gift, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-      toId, 'gift_received', cost, from.id, liveId, postId, `${gift.id}x${n}`, now,
+      'INSERT INTO wallet_tx (user_id, kind, diamonds, other_id, live_id, post_id, gift, bonus, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      toId, 'gift_received', cost, from.id, liveId, postId, `${gift.id}x${n}`, bonus, now,
     );
     if (liveId) await t.run('UPDATE lives SET diamonds = diamonds + ? WHERE id = ?', cost, liveId);
     const left = await t.get('SELECT coins FROM users WHERE id = ?', from.id);
@@ -76,4 +79,25 @@ async function sendGift(ctx, { from, toId, giftId, count = 1, liveId = null, pos
   return { gift, count: n, cost, coins: result.coins };
 }
 
-module.exports = { PACKS, GIFTS, giftById, DIAMOND_CENTS, creditPurchase, sendGift };
+// Invitation réussie : des pièces pour la personne qui a invité. Une seule fois par numéro de
+// téléphone, avec un plafond par 24 h et au total. Renvoie le nombre de pièces gagnées (0 sinon)
+async function rewardInvite(ctx, { inviterId, inviteeId, phoneHash }) {
+  const { coins, perDay, max } = ctx.config.invite;
+  if (!coins || !phoneHash) return 0;
+  const now = Date.now();
+  return ctx.db.transaction(async (t) => {
+    const { changes } = await t.run(
+      `INSERT OR IGNORE INTO invite_rewards (phone_hash, inviter_id, invitee_id, coins, created_at)
+       SELECT ?, ?, ?, ?, ?
+       WHERE (SELECT COUNT(*) FROM invite_rewards WHERE inviter_id = ? AND created_at > ?) < ?
+         AND (SELECT COUNT(*) FROM invite_rewards WHERE inviter_id = ?) < ?`,
+      phoneHash, inviterId, inviteeId, coins, now, inviterId, now - 24 * 3600 * 1000, perDay, inviterId, max,
+    );
+    if (!changes) return 0;
+    await t.run('UPDATE users SET coins = coins + ?, bonus_coins = bonus_coins + ? WHERE id = ?', coins, coins, inviterId);
+    await t.run('INSERT INTO wallet_tx (user_id, kind, coins, other_id, bonus, created_at) VALUES (?, ?, ?, ?, ?, ?)', inviterId, 'invite_bonus', coins, inviteeId, coins, now);
+    return coins;
+  });
+}
+
+module.exports = { PACKS, GIFTS, giftById, DIAMOND_CENTS, creditPurchase, sendGift, rewardInvite };

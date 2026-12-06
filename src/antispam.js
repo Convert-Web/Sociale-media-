@@ -52,14 +52,26 @@ function assertNotLocked(user) {
     fail(429, `Trop d’essais sur ce compte. Réessaie dans ${min} min, ou réinitialise ton mot de passe.`, 'LOCKED');
   }
 }
-async function loginFailed(ctx, user) {
-  if (!user) return;
-  const n = (user.login_failures || 0) + 1;
-  if (n >= MAX_FAILURES) await ctx.db.run('UPDATE users SET login_failures = 0, login_locked_until = ? WHERE id = ?', Date.now() + LOCK_MS, user.id);
-  else await ctx.db.run('UPDATE users SET login_failures = ? WHERE id = ?', n, user.id);
+// Chaque essai est compté AVANT de vérifier le mot de passe : des essais envoyés tous en même temps
+// comptent chacun, et jamais plus de MAX_FAILURES mots de passe ne sont vérifiés avant le blocage
+async function loginAttempt(ctx, user) {
+  if (!user) return 0;
+  const row = await ctx.db.get(
+    'UPDATE users SET login_failures = COALESCE(login_failures, 0) + 1 WHERE id = ? AND COALESCE(login_locked_until, 0) <= ? RETURNING login_failures',
+    user.id, Date.now(),
+  );
+  if (row && row.login_failures <= MAX_FAILURES) return row.login_failures;
+  const fresh = await ctx.db.get('SELECT login_locked_until FROM users WHERE id = ?', user.id);
+  assertNotLocked(fresh);
+  await lock(ctx, user.id);
+  return assertNotLocked({ login_locked_until: Date.now() + LOCK_MS });
+}
+const lock = (ctx, id) => ctx.db.run('UPDATE users SET login_failures = 0, login_locked_until = ? WHERE id = ?', Date.now() + LOCK_MS, id);
+async function loginFailed(ctx, user, attempt) {
+  if (user && attempt >= MAX_FAILURES) await lock(ctx, user.id);
 }
 async function loginSucceeded(ctx, user) {
-  if (user.login_failures || user.login_locked_until) await ctx.db.run('UPDATE users SET login_failures = 0, login_locked_until = NULL WHERE id = ?', user.id);
+  await ctx.db.run('UPDATE users SET login_failures = 0, login_locked_until = NULL WHERE id = ?', user.id);
 }
 
-module.exports = { isDisposable, assertHuman, throttle, assertNotLocked, loginFailed, loginSucceeded, MIN_FILL_MS, LIMITS };
+module.exports = { isDisposable, assertHuman, throttle, assertNotLocked, loginAttempt, loginFailed, loginSucceeded, MIN_FILL_MS, LIMITS };

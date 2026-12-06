@@ -2,7 +2,7 @@
 const express = require('express');
 const { requireAuth } = require('../auth');
 const { fail, intParam } = require('../http');
-const { USER_SELECT, serializeUser, POST_SELECT, serializePost, VISIBLE, VIEWER, BLOCKED_WITH, NOW_MS, authorOf } = require('../social');
+const { USER_SELECT, serializeUser, POST_SELECT, serializePost, VISIBLE, VIEWER, BLOCKED_WITH, NOW_MS, authorOf, SOUND_OPEN } = require('../social');
 const { normalizeTag } = require('../tags');
 const { CATEGORY_IDS, CATEGORIES } = require('../catalog');
 const V = require('../videos');
@@ -38,15 +38,17 @@ const prefix = (q) => `${esc(q)}%`;
 const POPULAR = `(like_count * 4 + comment_count * 6 + view_count + share_count * 8 + 1) * 1.0 / ((${NOW_MS} - p.created_at) / 3600000.0 + 48)`;
 const PUBLIC_USER = 'u.banned_at IS NULL AND u.is_bot = 0';
 
+// Son non ouvert au spectateur (vidéo d'origine devenue privée…) : ni fichier, ni aperçu, ni lien
 function serializeSound(ctx, s) {
+  const open = Boolean(s.is_open);
   return {
     id: s.id,
     title: s.title,
     author: s.username ? authorOf(s) : null,
-    cover: s.cover || s.avatar || null,
-    url: s.video_id && s.mime ? V.videoUrl(s.video_id, V.TYPES[s.mime] || 'mp4') : null,
+    cover: (open && s.cover) || s.avatar || null,
+    url: open && s.video_id && s.mime ? V.videoUrl(s.video_id, V.TYPES[s.mime] || 'mp4') : null,
     duration: s.duration || null,
-    postId: s.post_id || null,
+    postId: (open && s.post_id) || null,
     uses: s.uses || 0,
     favorite: Boolean(s.favorite),
   };
@@ -56,7 +58,8 @@ const SOUND_SELECT = `
   SELECT s.*, u.id AS user_id, u.username, u.display_name, u.avatar, u.verified_at, vd.mime,
          (SELECT COUNT(*) FROM posts sp JOIN users su ON su.id = sp.user_id
           WHERE sp.sound_id = s.id AND sp.privacy = 'public' AND su.private_account = 0 AND su.banned_at IS NULL AND su.is_bot = 0) AS uses,
-         EXISTS(SELECT 1 FROM sound_favorites sf WHERE sf.sound_id = s.id AND sf.user_id = v.id) AS favorite
+         EXISTS(SELECT 1 FROM sound_favorites sf WHERE sf.sound_id = s.id AND sf.user_id = v.id) AS favorite,
+         ${SOUND_OPEN} AS is_open
   FROM ${VIEWER} CROSS JOIN sounds s
   LEFT JOIN users u ON u.id = s.author_id
   LEFT JOIN videos vd ON vd.id = s.video_id AND vd.complete = 1`;
@@ -142,7 +145,7 @@ module.exports = function discoverRoutes(ctx) {
       const limit = type === 'top' ? 3 : 20;
       const rows = await db.all(
         `SELECT * FROM (${SOUND_SELECT} WHERE s.video_id IS NOT NULL AND ${SOUND_OK} AND (s.title GLOB ? OR u.display_name GLOB ? OR u.username LIKE ? ESCAPE '\\'))
-         WHERE uses > 0 ORDER BY uses DESC, id DESC LIMIT ? OFFSET ?`,
+         WHERE uses > 0 AND is_open = 1 ORDER BY uses DESC, id DESC LIMIT ? OFFSET ?`,
         vid(req), gl(q), gl(q), like(name), limit, offset,
       );
       out.sounds = rows.map((s) => serializeSound(ctx, s));
@@ -237,17 +240,28 @@ module.exports = function discoverRoutes(ctx) {
       `SELECT * FROM (${SOUND_SELECT} WHERE s.video_id IS NOT NULL AND ${SOUND_OK}
          ${tab === 'favorites' ? 'AND s.id IN (SELECT sound_id FROM sound_favorites WHERE user_id = v.id)' : ''}
          ${q ? `AND (s.title GLOB ? OR u.display_name GLOB ?)` : ''})
-       WHERE mime IS NOT NULL ${tab === 'popular' ? 'AND uses > 0' : ''}
+       WHERE mime IS NOT NULL AND is_open = 1 ${tab === 'popular' ? 'AND uses > 0' : ''}
        ORDER BY ${tab === 'favorites' ? 'id DESC' : 'uses DESC, id DESC'} LIMIT 40`,
       vid(req), ...(q ? [gl(q), gl(q)] : []),
     );
     res.json({ sounds: rows.map((s) => serializeSound(ctx, s)) });
   });
 
-  r.get('/sounds/:id', async (req, res) => {
-    const row = await db.get(`${SOUND_SELECT} WHERE s.id = ? AND ${SOUND_OK}`, vid(req), intParam(req.params.id));
+  // Un son : ouvert au spectateur, ou au moins utilisé par une publication qu'il peut voir
+  // (jamais celui d'un compte suspendu ou avec qui un blocage existe)
+  async function findSound(req) {
+    const id = intParam(req.params.id);
+    const row = id && (await db.get(`${SOUND_SELECT} WHERE s.id = ? AND ${SOUND_OK}`, vid(req), id));
     if (!row) fail(404, 'Ce son est introuvable.');
-    res.json({ sound: serializeSound(ctx, row) });
+    if (!row.is_open) {
+      const used = await db.get(`SELECT 1 AS x FROM ${VIEWER} CROSS JOIN posts p JOIN users u ON u.id = p.user_id WHERE p.sound_id = ? AND ${VISIBLE} LIMIT 1`, vid(req), id);
+      if (!used) fail(404, 'Ce son est introuvable.');
+    }
+    return row;
+  }
+
+  r.get('/sounds/:id', async (req, res) => {
+    res.json({ sound: serializeSound(ctx, await findSound(req)) });
   });
 
   r.get('/sounds/:id/posts', async (req, res) => {
@@ -263,8 +277,8 @@ module.exports = function discoverRoutes(ctx) {
   });
 
   r.post('/sounds/:id/favorite', requireAuth, async (req, res) => {
-    const s = await db.get('SELECT id FROM sounds WHERE id = ?', intParam(req.params.id));
-    if (!s) fail(404, 'Ce son est introuvable.');
+    const s = await findSound(req);
+    if (!s.is_open || !s.mime) fail(400, 'Ce son n’est plus disponible.');
     await db.run('INSERT OR IGNORE INTO sound_favorites (user_id, sound_id, created_at) VALUES (?, ?, ?)', req.user.id, s.id, Date.now());
     res.json({ favorite: true });
   });

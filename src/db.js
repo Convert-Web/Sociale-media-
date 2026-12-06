@@ -502,6 +502,33 @@ CREATE TABLE IF NOT EXISTS subjects (
 );
 CREATE INDEX IF NOT EXISTS idx_subjects_settle ON subjects(settled_at, closes_at);
 
+-- Vérification du téléphone à l'inscription : codes envoyés par SMS et envois des dernières 24 h
+-- (empreintes seulement, jamais le numéro)
+CREATE TABLE IF NOT EXISTS phone_codes (
+  phone_hash  TEXT PRIMARY KEY,
+  code_hash   TEXT NOT NULL,
+  expires_at  INTEGER NOT NULL,
+  attempts    INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS sms_log (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  phone_hash  TEXT NOT NULL,
+  ip_hash     TEXT NOT NULL,
+  created_at  INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_sms_log_at ON sms_log(created_at);
+
+-- Pièces gagnées grâce aux invitations. Une ligne par numéro de téléphone (empreinte), gardée même
+-- après suppression du compte invité : un même numéro ne rapporte qu'une fois
+CREATE TABLE IF NOT EXISTS invite_rewards (
+  phone_hash  TEXT PRIMARY KEY,
+  inviter_id  INTEGER,
+  invitee_id  INTEGER,
+  coins       INTEGER NOT NULL,
+  created_at  INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_invite_rewards ON invite_rewards(inviter_id, created_at);
+
 -- Photos envoyées (stockées dans la base : les hébergeurs gratuits effacent leurs fichiers)
 CREATE TABLE IF NOT EXISTS media (
   id          TEXT PRIMARY KEY,
@@ -550,6 +577,9 @@ const COLUMNS = [
   ['users', 'personalized', 'INTEGER NOT NULL DEFAULT 1'],
   // Compte venu d'AURUM déjà rendu privé (une seule fois : ensuite, chacun choisit)
   ['users', 'legacy_checked', 'INTEGER NOT NULL DEFAULT 0'],
+  // Téléphone (empreinte, jamais le numéro) : un compte par numéro. Vide pour les comptes plus anciens
+  ['users', 'phone_hash', 'TEXT'],
+  ['users', 'phone_verified_at', 'INTEGER'],
   // Publications
   ['posts', 'sound_id', 'INTEGER'],
   ['posts', 'privacy', "TEXT NOT NULL DEFAULT 'public'"],
@@ -605,6 +635,12 @@ const COLUMNS = [
   ['messages', 'image_ratio', 'REAL'],
   // Photo réservée à une conversation : jamais servie par l'adresse publique /media
   ['media', 'private', 'INTEGER NOT NULL DEFAULT 0'],
+  // 1 : photo envoyée, pas encore publiée (effacée après 24 h)
+  ['media', 'pending', 'INTEGER NOT NULL DEFAULT 0'],
+  // Part offerte (invitations) des pièces d'un compte, et de chaque cadeau : à distinguer des pièces
+  // achetées si les diamants sont un jour payés aux créateurs
+  ['users', 'bonus_coins', 'INTEGER NOT NULL DEFAULT 0'],
+  ['wallet_tx', 'bonus', 'INTEGER NOT NULL DEFAULT 0'],
 ];
 
 async function migrate(client) {
@@ -703,9 +739,13 @@ async function openDatabase({ url, authToken }) {
     CREATE INDEX IF NOT EXISTS idx_notifications_comment ON notifications(comment_id) WHERE comment_id IS NOT NULL;
     CREATE INDEX IF NOT EXISTS idx_posts_journal ON posts(journal_id) WHERE journal_id IS NOT NULL;
     CREATE INDEX IF NOT EXISTS idx_posts_subject ON posts(subject_id, user_id) WHERE subject_id IS NOT NULL;
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_users_phone ON users(phone_hash) WHERE phone_hash IS NOT NULL;
+    CREATE INDEX IF NOT EXISTS idx_media_pending ON media(owner_id, created_at) WHERE pending = 1;
   `);
   await upgradeFromAurum(client, have);
   await tidyLabels(client);
+  // Une base qui a déjà eu un administrateur n'en désigne plus jamais un automatiquement
+  await client.execute("INSERT OR IGNORE INTO settings (key, value) SELECT 'vibz:admin-claimed', '1' WHERE EXISTS (SELECT 1 FROM users WHERE is_admin = 1)");
 
   const db = wrap(client);
   // Transaction : fn reçoit un objet { get, all, run } lié à la transaction.

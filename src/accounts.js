@@ -69,8 +69,11 @@ async function deleteComment(ctx, commentId) {
 async function deleteUser(ctx, userId) {
   const media = [];
   await ctx.db.transaction(async (t) => {
-    const user = await t.get('SELECT avatar FROM users WHERE id = ?', userId);
+    const user = await t.get('SELECT avatar, is_admin FROM users WHERE id = ?', userId);
     if (!user) return;
+    // Un administrateur qui part ne laisse pas sa place au prochain inscrit
+    if (user.is_admin) await t.run("INSERT OR IGNORE INTO settings (key, value) VALUES ('vibz:admin-claimed', '1')");
+    await t.run('DELETE FROM media WHERE owner_id = ? AND pending = 1', userId);
     media.push(user.avatar);
     for (const p of await t.all('SELECT id FROM posts WHERE user_id = ?', userId)) media.push(...(await deletePostIn(t, p.id)));
     for (const st of await t.all('SELECT media FROM stories WHERE user_id = ?', userId)) media.push(st.media);
@@ -82,7 +85,7 @@ async function deleteUser(ctx, userId) {
     await t.run(`DELETE FROM comments WHERE parent_id IN (${mine})`, userId);
     await t.run('DELETE FROM comments WHERE user_id = ?', userId);
     await t.run('DELETE FROM username_history WHERE user_id = ?', userId);
-  await t.run('DELETE FROM presence WHERE user_id = ?', userId);
+    await t.run('DELETE FROM presence WHERE user_id = ?', userId);
     await t.run('DELETE FROM likes WHERE user_id = ?', userId);
     await t.run('DELETE FROM bookmarks WHERE user_id = ?', userId);
     await t.run('DELETE FROM reposts WHERE user_id = ?', userId);
@@ -106,6 +109,9 @@ async function deleteUser(ctx, userId) {
     await t.run('DELETE FROM live_viewers WHERE user_id = ? OR live_id IN (SELECT id FROM lives WHERE user_id = ?)', userId, userId);
     await t.run('DELETE FROM live_signals WHERE live_id IN (SELECT id FROM lives WHERE user_id = ?)', userId);
     await t.run('DELETE FROM lives WHERE user_id = ?', userId);
+    // Récompenses d'invitation : l'empreinte du numéro reste (un numéro ne rapporte qu'une fois)
+    await t.run('UPDATE invite_rewards SET inviter_id = NULL WHERE inviter_id = ?', userId);
+    await t.run('UPDATE invite_rewards SET invitee_id = NULL WHERE invitee_id = ?', userId);
     await t.run('DELETE FROM wallet_tx WHERE user_id = ?', userId);
     await t.run('UPDATE wallet_tx SET other_id = NULL WHERE other_id = ?', userId);
     // Vidéos envoyées mais pas publiées

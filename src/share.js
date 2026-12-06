@@ -125,7 +125,8 @@ async function describe(ctx, kind, key) {
         images,
       };
     }
-    const live = kind === 'live' && u.live ? await db.get('SELECT id, title FROM lives WHERE id = ?', u.live) : null;
+    // Compte privé : le titre de son LIVE reste réservé à ses abonnés
+    const live = kind === 'live' && u.live && !u.private ? await db.get('SELECT id, title FROM lives WHERE id = ?', u.live) : null;
     if (live) {
       return {
         page: `/live/${u.username}`,
@@ -226,6 +227,7 @@ async function describe(ctx, kind, key) {
        WHERE p.sound_id = ? AND p.privacy = 'public' AND u.banned_at IS NULL AND u.is_bot = 0 AND u.private_account = 0`,
       s.id,
     );
+    if (!n) return null; // aucune publication publique ne l'utilise : rien à montrer
     const by = oneLine(s.display_name) || s.username;
     return {
       page: `/son/${s.id}`,

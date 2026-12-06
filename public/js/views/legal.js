@@ -6,7 +6,7 @@ import { store } from '../store.js';
 import { navigate } from '../router.js';
 import { h, icon } from '../dom.js';
 
-const UPDATED = '26 novembre 2026';
+const UPDATED = '6 décembre 2026';
 
 let cache = null;
 async function legalData() {
@@ -99,9 +99,11 @@ function pages(d) {
         p('Les prix sont indiqués TTC dans le portefeuille avant tout achat. Le paiement est traité par Stripe (carte bancaire, et Apple Pay / Google Pay selon l’appareil) ; AURUM ne voit jamais tes coordonnées bancaires.'),
         h2('3. Livraison et droit de rétractation'),
         p('Les pièces sont créditées immédiatement après le paiement. En demandant cette livraison immédiate, tu renonces expressément à ton droit de rétractation (article L221-28, 13° du Code de la consommation), ce que tu confirmes en cochant la case prévue avant de payer.'),
-        h2('4. Cadeaux'),
+        h2('4. Pièces offertes'),
+        p('Des pièces peuvent être offertes, notamment quand une personne invitée crée son compte avec ton lien, dans les limites indiquées sur l’écran d’invitation. Elles s’utilisent comme les autres pièces mais n’ont aucune valeur en argent. Les diamants issus de pièces offertes pourront être exclus d’un éventuel programme de rémunération. En cas d’abus (faux comptes), elles peuvent être retirées. Cette offre peut être modifiée ou arrêtée.'),
+        h2('5. Cadeaux'),
         p('Un cadeau envoyé est définitif. Le créateur qui le reçoit est crédité de diamants (un diamant par pièce).'),
-        h2('5. Réclamations'),
+        h2('6. Réclamations'),
         p('Pour toute question sur un achat : ', mail(), '. Médiateur de la consommation : ', v('mediatorName'), '.'),
       ],
     },
@@ -117,6 +119,7 @@ function pages(d) {
           ['Données', 'Pourquoi', 'Base légale', 'Durée'],
           [
             ['Compte : e-mail, nom d’utilisateur, nom, mot de passe chiffré (scrypt), photo, bio, lien', 'Créer et sécuriser ton compte', 'Contrat', 'Jusqu’à la suppression du compte'],
+            ['Numéro de téléphone donné à l’inscription : seule une empreinte illisible est conservée', 'Limiter à un compte par personne', 'Intérêt légitime', 'Jusqu’à la suppression du compte (codes SMS : 10 minutes ; trace des envois : 24 heures). Si ton inscription a rapporté des pièces à la personne qui t’a invité, l’empreinte de ton numéro reste notée ensuite, pour qu’il ne rapporte qu’une fois'],
             ['Contenus : vidéos, photos, descriptions, commentaires, LIVE', 'Publier et afficher tes contenus', 'Contrat', 'Jusqu’à leur suppression'],
             ['Messages privés', 'Messagerie entre comptes', 'Contrat', 'Jusqu’à la suppression du compte de l’un des deux'],
             ['Activité : vidéos regardées et temps passé, J’aime, favoris, partages, centres d’intérêt déduits', 'Personnaliser « Pour toi », statistiques des créateurs', 'Intérêt légitime (désactivable)', 'Jusqu’à la suppression du compte (remise à zéro possible)'],
@@ -129,7 +132,7 @@ function pages(d) {
         h2('Date de naissance'),
         p('Elle sert uniquement à vérifier l’âge minimal à l’inscription ; elle n’est pas conservée.'),
         h2('Destinataires'),
-        p('Hébergement : Vercel et Turso. Paiements : Stripe. Envoi des courriels : Brevo. Traduction à la demande : MyMemory ou DeepL (seul le texte à traduire leur est transmis). Aucune donnée n’est vendue ni utilisée pour de la publicité.'),
+        p('Hébergement : Vercel et Turso. Paiements : Stripe. Envoi des courriels et, le cas échéant, des SMS de vérification : Brevo. Traduction à la demande : MyMemory ou DeepL (seul le texte à traduire leur est transmis). Aucune donnée n’est vendue ni utilisée pour de la publicité.'),
         h2('Cookies', 'cookies'),
         p('Un seul cookie est déposé : celui de la session, indispensable pour rester connecté. La mesure d’audience ne dépose aucun cookie ; tu peux l’accepter ou la refuser quand tu veux.'),
         h('p', null, h('button', { type: 'button', class: 'btn btn-ghost btn-sm', onclick: () => document.dispatchEvent(new CustomEvent('vibz:cookies')) }, 'Gérer mon choix')),

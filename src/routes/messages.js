@@ -371,7 +371,7 @@ module.exports = function messageRoutes(ctx) {
     const message = await send(req, other, { body, postId, videoId, image, imageRatio, replyTo });
     if (image) {
       const id = image.split('/').pop().split('.')[0];
-      await db.run('UPDATE media SET owner_id = NULL, private = 1 WHERE id = ?', id);
+      await db.run('UPDATE media SET owner_id = NULL, pending = 0, private = 1 WHERE id = ?', id);
       ctx.mediaCache?.delete(id);
     }
     // Flamme à jour (une vidéo peut la booster ou la rallumer) : affichée aussitôt, avec les félicitations

@@ -13,6 +13,12 @@ const CHUNK = 1024 * 1024; // 1 Mo par morceau stocké
 const maxBytes = (ctx) => ctx.config.videoMaxBytes || 250 * 1024 * 1024;
 const RESPONSE_CAP = 3 * CHUNK; // 3 Mo par réponse au plus (limite de Vercel : 4,5 Mo)
 const PER_DAY = 30; // vidéos envoyées par compte et par 24 h
+const MAX_OPEN = 4; // envois en cours en même temps, par compte
+const PENDING_VIDEOS = 3; // place qu'un compte peut occuper sans rien publier : 3 vidéos de poids maximal
+// Vidéo (alias a) pas encore utilisée : ni publiée, ni en story, ni envoyée en message
+const unused = (a) => `${a}.id NOT IN (SELECT video_id FROM posts WHERE video_id IS NOT NULL)
+  AND ${a}.id NOT IN (SELECT video_id FROM stories WHERE video_id IS NOT NULL)
+  AND ${a}.id NOT IN (SELECT video_id FROM messages WHERE video_id IS NOT NULL)`;
 const TYPES = { 'video/mp4': 'mp4', 'video/quicktime': 'mp4', 'video/webm': 'webm' };
 
 const newId = () => crypto.randomBytes(16).toString('hex');
@@ -34,17 +40,19 @@ async function storageUsed(ctx) {
   return bytes;
 }
 
-// Ménage : envois abandonnés (6 h) et vidéos jamais publiées ni envoyées en message (24 h)
+// Ménage : envois ouverts sans aucun morceau (30 min), envois abandonnés (6 h) et vidéos jamais
+// publiées ni envoyées en message (24 h)
 async function cleanup(ctx) {
   const now = Date.now();
   const stale = await ctx.db.all(
     `SELECT id, poster FROM videos
      WHERE (complete = 0 AND created_at < ?)
+        OR (complete = 0 AND created_at < ? AND NOT EXISTS (SELECT 1 FROM video_chunks c WHERE c.video_id = videos.id))
         OR (complete = 1 AND created_at < ? AND id NOT IN (SELECT video_id FROM posts WHERE video_id IS NOT NULL)
             AND id NOT IN (SELECT video_id FROM stories WHERE video_id IS NOT NULL)
             AND id NOT IN (SELECT video_id FROM messages WHERE video_id IS NOT NULL))
      LIMIT 50`,
-    now - 6 * 3600 * 1000, now - 24 * 3600 * 1000,
+    now - 6 * 3600 * 1000, now - 30 * 60 * 1000, now - 24 * 3600 * 1000,
   );
   for (const v of stale) await removeVideo(ctx, v.id);
   // Photos envoyées pour une publication jamais publiée (owner_id n'est effacé qu'à la publication)
@@ -284,4 +292,4 @@ function dmVideoHandler(ctx) {
   };
 }
 
-module.exports = { purgeExpired, expiresAt, liveSince, CHUNK, maxBytes, PER_DAY, TYPES, newId, videoUrl, idFromUrl, looksLikeVideo, storageUsed, cleanup, removeVideo, videoHandler, dmVideoHandler, dmVideoUrl, dmPosterUrl };
+module.exports = { purgeExpired, expiresAt, liveSince, CHUNK, maxBytes, PER_DAY, MAX_OPEN, PENDING_VIDEOS, unused, TYPES, newId, videoUrl, idFromUrl, looksLikeVideo, storageUsed, cleanup, removeVideo, videoHandler, dmVideoHandler, dmVideoUrl, dmPosterUrl };

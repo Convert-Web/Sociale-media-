@@ -112,7 +112,7 @@ function giftSheet(liveId, onSent, back) {
     coins = w.coins;
     grid.replaceChildren(...w.gifts.map((g) => h('button', { type: 'button', class: 'gift', dataset: { coins: g.coins }, 'aria-label': `${g.name}, ${coinsLabel(g.coins)}`, onclick: async (e) => {
       const btn = e.currentTarget;
-      if (g.coins > coins) return toast(`Il te faut ${coinsLabel(g.coins)} pour offrir ${g.name} : recharge ton portefeuille.`, 'error');
+      if (g.coins > coins) return toast(`Il te faut ${coinsLabel(g.coins)} pour offrir ${g.name} : ${store.config?.inviteReward ? 'recharge ton portefeuille ou invite un ami' : 'recharge ton portefeuille'}.`, 'error');
       btn.disabled = true;
       try {
         const r = await api.post(`/api/live/${liveId}/gift`, { gift: g.id, count: 1 });

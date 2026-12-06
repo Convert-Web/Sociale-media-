@@ -15,7 +15,15 @@ function device(ua = '') {
 }
 const isBot = (ua = '') => !ua || /bot|crawl|spider|slurp|headless|lighthouse|preview|facebookexternalhit|whatsapp|curl|wget|python|node-fetch|axios/i.test(ua);
 
-async function bump(db, day, kind, key) {
+// Au plus MAX_KEYS pages (ou provenances, campagnes) différentes par jour : ces valeurs viennent du
+// visiteur, la base ne doit pas pouvoir être remplie avec des adresses inventées
+const MAX_KEYS = 300;
+async function bump(db, day, kind, wanted) {
+  let key = wanted;
+  if (!(await db.get('SELECT 1 AS x FROM analytics_daily WHERE day = ? AND kind = ? AND key = ?', day, kind, key))) {
+    const { n } = await db.get('SELECT COUNT(*) AS n FROM analytics_daily WHERE day = ? AND kind = ?', day, kind);
+    if (n >= MAX_KEYS) key = 'autre';
+  }
   await db.run(
     'INSERT INTO analytics_daily (day, kind, key, n) VALUES (?, ?, ?, 1) ON CONFLICT(day, kind, key) DO UPDATE SET n = n + 1',
     day, kind, key,

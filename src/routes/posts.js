@@ -5,7 +5,7 @@ const { fail, text, intParam, flag } = require('../http');
 const { throttle } = require('../antispam');
 const { moderate, autoReport } = require('../contentFilter');
 const { single, saveImage, deleteUpload, deleteUploads } = require('../uploads');
-const { getPost, notify, retractNotification, notifyMentions, isBlocked } = require('../social');
+const { getPost, notify, retractNotification, notifyMentions, isBlocked, VIEWER, VISIBLE_OR_ADMIN, SOUND_OPEN } = require('../social');
 const { deletePost } = require('../accounts');
 const { extractTags } = require('../tags');
 const { learn, SIGNALS } = require('../feed');
@@ -20,6 +20,7 @@ const FILTERS = ['vif', 'chaud', 'froid', 'noir', 'vintage', 'reve', 'neon', 'se
 const BACKGROUNDS = ['violet', 'rose', 'ocean', 'soleil', 'menthe', 'nuit', 'feu', 'ciel'];
 const PRIVACY = ['public', 'friends', 'private'];
 const MAX_IMAGES = 20;
+const PENDING_PHOTOS = 40; // photos envoyées mais pas encore publiées, par compte (deux publications)
 
 const num = (v, min, max, d) => (Number.isFinite(Number(v)) ? Math.min(max, Math.max(min, Number(v))) : d);
 
@@ -78,6 +79,14 @@ module.exports = function postRoutes(ctx) {
   const r = express.Router();
   const { db } = ctx;
 
+  // Publication que le spectateur a le droit de voir (version légère, pour les compteurs)
+  async function findVisible(req) {
+    const id = intParam(req.params.id);
+    const post = id && (await db.get(`SELECT p.id, p.user_id FROM ${VIEWER} CROSS JOIN posts p JOIN users u ON u.id = p.user_id WHERE p.id = ? AND ${VISIBLE_OR_ADMIN}`, req.user?.id || 0, id));
+    if (!post) fail(404, 'Vidéo introuvable.');
+    return post;
+  }
+
   async function loadVisible(req) {
     const id = intParam(req.params.id);
     const post = id && (await getPost(ctx, id, req.user));
@@ -89,7 +98,17 @@ module.exports = function postRoutes(ctx) {
   r.post('/media', requireAuth, single('image'), async (req, res) => {
     if (!req.file) fail(400, 'Aucune image reçue.');
     const url = await saveImage(ctx, req.file);
-    await db.run('UPDATE media SET owner_id = ? WHERE id = ?', req.user.id, url.split('/').pop().split('.')[0]);
+    await db.run('UPDATE media SET owner_id = ?, pending = 1 WHERE id = ?', req.user.id, url.split('/').pop().split('.')[0]);
+    // Photos jamais publiées : effacées après 24 h, et seules les plus récentes de chaque compte
+    // sont gardées (la base ne peut pas être remplie par des envois sans publication)
+    // (une photo publiée n'a plus de propriétaire : elle n'est jamais touchée, même publiée par une
+    // version précédente encore en service pendant la mise à jour)
+    await db.run('DELETE FROM media WHERE pending = 1 AND owner_id IS NOT NULL AND created_at < ?', Date.now() - 24 * 3600 * 1000);
+    await db.run(
+      `DELETE FROM media WHERE pending = 1 AND owner_id = ? AND id NOT IN
+         (SELECT id FROM media WHERE pending = 1 AND owner_id = ? ORDER BY created_at DESC, rowid DESC LIMIT ?)`,
+      req.user.id, req.user.id, PENDING_PHOTOS,
+    );
     res.status(201).json({ url });
   });
 
@@ -125,7 +144,7 @@ module.exports = function postRoutes(ctx) {
     // Son : un son existant (« Utiliser ce son ») ou le son original de la vidéo
     let soundId = null;
     if (video && b.soundId) {
-      const s = await db.get('SELECT id FROM sounds WHERE id = ? AND video_id IS NOT NULL', intParam(b.soundId));
+      const s = await db.get(`SELECT s.id FROM ${VIEWER} CROSS JOIN sounds s WHERE s.id = ? AND s.video_id IS NOT NULL AND ${SOUND_OPEN}`, req.user.id, intParam(b.soundId));
       if (!s) fail(400, 'Ce son n’est plus disponible.');
       soundId = s.id;
     }
@@ -183,7 +202,8 @@ module.exports = function postRoutes(ctx) {
         );
         await t.run('UPDATE posts SET sound_id = ? WHERE id = ?', sid, id);
       }
-      if (images.length) await t.run(`UPDATE media SET owner_id = NULL WHERE id IN (${images.map(() => '?').join(',')})`, ...images.map((u) => u.split('/').pop().split('.')[0]));
+      const used = [...images, ...(video && cover && cover !== video.poster ? [cover] : [])];
+      if (used.length) await t.run(`UPDATE media SET owner_id = NULL, pending = 0 WHERE id IN (${used.map(() => '?').join(',')})`, ...used.map((u) => u.split('/').pop().split('.')[0]));
       return id;
     });
     await autoReport(ctx, 'post', postId, flagged);
@@ -300,9 +320,7 @@ module.exports = function postRoutes(ctx) {
 
   // Une lecture (comptée après une seconde à l'écran ; chaque nouvelle lecture compte, comme une vue)
   r.post('/posts/:id/view', async (req, res) => {
-    const id = intParam(req.params.id);
-    const post = id && (await db.get('SELECT id, user_id FROM posts WHERE id = ?', id));
-    if (!post) fail(404, 'Vidéo introuvable.');
+    const { id } = await findVisible(req);
     const now = Date.now();
     let counted;
     if (req.user) {
@@ -331,12 +349,11 @@ module.exports = function postRoutes(ctx) {
 
   // Temps regardé en quittant une vidéo : nourrit l'algorithme et les statistiques du créateur
   r.post('/posts/:id/watch', async (req, res) => {
-    const id = intParam(req.params.id);
+    const post = await findVisible(req);
+    const { id } = post;
     let ms = Math.round(num(req.body?.ms, 0, 10 * 60 * 1000, 0));
     const ratio = num(req.body?.ratio, 0, 1, 0);
     let loops = Math.round(num(req.body?.loops, 0, 20, 0));
-    const post = id && (await db.get('SELECT id, user_id FROM posts WHERE id = ?', id));
-    if (!post) fail(404, 'Vidéo introuvable.');
     const now = Date.now();
     // Son propre temps de visionnage ne compte pas dans ses statistiques de créateur
     if (req.user && req.user.id === post.user_id) return res.json({ ok: true });

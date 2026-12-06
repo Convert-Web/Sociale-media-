@@ -138,6 +138,7 @@ function storyRoutes(ctx) {
   });
 
   r.post('/stories/:id/view', async (req, res) => {
+    // mustSee vérifie déjà compte suspendu, compte privé et blocages
     const story = await mustSee(req);
     if (story.user_id !== req.user.id) {
       await db.run('INSERT OR IGNORE INTO story_views (story_id, user_id, viewed_at) VALUES (?, ?, ?)', story.id, req.user.id, Date.now());

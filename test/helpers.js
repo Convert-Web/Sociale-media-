@@ -73,10 +73,14 @@ function client(base) {
   };
 }
 
+// Numéro de mobile différent à chaque appel (un compte par numéro)
+let phones = 0;
+const nextPhone = () => `06${String(10000000 + ++phones)}`;
+
 let n = 0;
 async function signup(base, username = `user${++n}`, extra = {}) {
   const c = client(base);
-  const r = await c.post('/api/auth/signup', { username, displayName: extra.displayName || username, email: `${username}@exemple.fr`, password: 'motdepasse1', birthdate: '2000-05-12', terms: true, ...extra });
+  const r = await c.post('/api/auth/signup', { username, displayName: extra.displayName || username, email: `${username}@exemple.fr`, password: 'motdepasse1', birthdate: '2000-05-12', terms: true, phone: nextPhone(), ...extra });
   if (r.status !== 201) throw new Error(`Inscription impossible : ${JSON.stringify(r.data)}`);
   c.user = r.data.user;
   return c;
@@ -132,4 +136,4 @@ function parisAt(daysAgo, hour, minute = 0, now = Date.now()) {
   return midnight - daysAgo * 86400e3 + hour * 3600e3 + minute * 60e3;
 }
 
-module.exports = { startServer, client, signup, publishVideo, uploadVideo, fakeMp4, parisAt };
+module.exports = { startServer, client, signup, publishVideo, uploadVideo, fakeMp4, parisAt, nextPhone };

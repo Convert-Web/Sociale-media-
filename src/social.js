@@ -26,6 +26,11 @@ const VISIBLE = `(p.user_id = v.id OR (
 ))`;
 // La même, plus tout pour l'administration (modération)
 const VISIBLE_OR_ADMIN = `(v.admin = 1 OR ${VISIBLE})`;
+// Son (s) que le spectateur v peut écouter et réutiliser : le sien, ou celui d'une vidéo publique
+// d'un compte public qu'il a le droit de voir. Le son d'une vidéo privée, réservée aux amis ou d'un
+// compte privé contient son fichier : son adresse ne doit jamais sortir.
+const SOUND_OPEN = `(s.author_id = v.id OR EXISTS (SELECT 1 FROM posts p JOIN users u ON u.id = p.user_id
+  WHERE p.id = s.post_id AND p.privacy = 'public' AND u.private_account = 0 AND ${VISIBLE}))`;
 
 function authorOf(row, prefix = '') {
   return {
@@ -132,6 +137,7 @@ const POST_SELECT = `
          u.username, u.display_name, u.avatar, u.verified_at, u.private_account,
          s.title AS s_title, s.post_id AS s_post_id, s.video_id AS s_video_id, s.cover AS s_cover, s.duration AS s_duration,
          su.username AS s_username, su.display_name AS s_display_name, su.avatar AS s_avatar, sv.mime AS s_mime,
+         ${SOUND_OPEN} AS s_open,
          dp.id AS d_id, du.username AS d_username, du.display_name AS d_display_name,
          p.journal_id, ji.title AS actu_title, ji.site_name AS actu_site, ji.kind AS actu_kind,
          p.subject_id, sj.title AS subject_title, sj.winner_post_id AS subject_winner,
@@ -203,8 +209,9 @@ function serializePost(ctx, row, viewer) {
         title: row.s_title,
         original: row.s_post_id === row.id,
         author: { username: row.s_username, displayName: row.s_display_name, avatar: row.s_avatar || null },
-        cover: row.s_cover || row.s_avatar || null,
-        url: row.s_video_id && row.s_mime ? V.videoUrl(row.s_video_id, V.TYPES[row.s_mime] || 'mp4') : null,
+        // L'aperçu et le fichier du son viennent de la vidéo d'origine : réservés à qui peut la reprendre
+        cover: (row.s_open && row.s_cover) || row.s_avatar || null,
+        url: row.s_open && row.s_video_id && row.s_mime ? V.videoUrl(row.s_video_id, V.TYPES[row.s_mime] || 'mp4') : null,
         duration: row.s_duration || null,
       }
     : null;
@@ -405,7 +412,7 @@ function pushText(type, body, user, what = 'ta vidéo') {
   switch (type) {
     case 'like': return p.likes && `a aimé ${what}.`;
     case 'follow': return p.follows && 'a commencé à te suivre.';
-    case 'invite_joined': return p.follows && 'a rejoint AURUM avec ton invitation.';
+    case 'invite_joined': return p.follows && (body ? `a rejoint AURUM avec ton invitation : +${body} pièces pour toi.` : 'a rejoint AURUM avec ton invitation.');
     case 'follow_request': return p.follows && 'souhaite s’abonner à ton compte.';
     case 'follow_accept': return p.follows && 'a accepté ta demande d’abonnement.';
     case 'comment': return p.comments && `a commenté : ${clip(body)}`;
@@ -542,11 +549,14 @@ async function retractNotification(ctx, { userId, actorId, type, postId = null, 
   await pushCounters(ctx, userId);
 }
 
-// @mentions d'un texte : chaque compte cité (existant, non bloqué) est prévenu
+// @mentions d'un texte : chaque compte cité (existant, non bloqué) qui peut voir la publication
+// est prévenu (la notification en montre l'aperçu)
 async function notifyMentions(ctx, text, actorId, { postId = null, commentId = null, except = [] } = {}) {
   for (const name of extractMentions(text)) {
     const u = await ctx.db.get('SELECT id FROM users WHERE username = ? AND banned_at IS NULL AND is_bot = 0', name);
-    if (u && !except.includes(u.id)) await notify(ctx, { userId: u.id, actorId, type: 'mention', postId, commentId, body: text });
+    if (!u || except.includes(u.id)) continue;
+    if (postId && !(await ctx.db.get(`SELECT 1 AS x FROM ${VIEWER} CROSS JOIN posts p JOIN users u ON u.id = p.user_id WHERE p.id = ? AND ${VISIBLE}`, u.id, postId))) continue;
+    await notify(ctx, { userId: u.id, actorId, type: 'mention', postId, commentId, body: text });
   }
 }
 
@@ -575,6 +585,7 @@ module.exports = {
   FRIEND_OF,
   VISIBLE,
   VISIBLE_OR_ADMIN,
+  SOUND_OPEN,
   authorOf,
   USER_SELECT,
   serializeUser,
