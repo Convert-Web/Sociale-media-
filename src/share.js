@@ -364,4 +364,4 @@ function previewHandler(ctx) {
   };
 }
 
-module.exports = { sharedPage, previewHandler, preview, target, describe };
+module.exports = { sharedPage, previewHandler, preview, target, describe, loadImage };

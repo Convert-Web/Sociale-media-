@@ -19,7 +19,7 @@ const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 const RESERVED = new Set([
   'admin', 'administrateur', 'aurum', 'aurum.officiel', 'vibz', 'vibz.officiel', 'support', 'help', 'aide', 'root', 'system', 'systeme',
   'api', 'moderation', 'staff', 'equipe', 'contact', 'security', 'securite', 'null', 'undefined', 'live', 'explorer',
-  'recherche', 'reglages', 'messages', 'boite', 'activite', 'studio', 'portefeuille', 'creer', 'tag', 'son', 'amis',
+  'recherche', 'reglages', 'messages', 'boite', 'activite', 'studio', 'portefeuille', 'creer', 'recap', 'tag', 'son', 'amis',
   'abonnements', 'connexion', 'inscription', 'media', 'static', 'aurum',
 ]);
 

@@ -6,7 +6,7 @@
 // - SHARE_SOURCE : liens qu'on partage (vidéo, profil, Sujet du jour, LIVE, actu, hashtag, son),
 //   servis par le serveur avec leur propre aperçu (titre, description, image : voir share.js).
 //   Les invitations (« /rejoindre?par=… ») passent aussi par le serveur.
-const STATIC_SOURCE = '(?:|abonnements|amis|explorer|actu|live|recherche|boite|activite|messages(?:/[^/]+)?|creer|reglages(?:/(?:compte|confidentialite|notifications|apparence))?|portefeuille|studio|admin|aide|regles|bienvenue|rejoindre|connexion|inscription|mot-de-passe-oublie|reinitialiser|cgu|cgv|rgpd|confidentialite|mentions-legales|p/[0-9]+|salon|videos)/?';
+const STATIC_SOURCE = '(?:|abonnements|amis|explorer|actu|live|recherche|boite|activite|messages(?:/[^/]+)?|creer|recap|reglages(?:/(?:compte|confidentialite|notifications|apparence))?|portefeuille|studio|admin|aide|regles|bienvenue|rejoindre|connexion|inscription|mot-de-passe-oublie|reinitialiser|cgu|cgv|rgpd|confidentialite|mentions-legales|p/[0-9]+|salon|videos)/?';
 const SHARE_SOURCE = '(?:actu/[0-9]+|sujet(?:/[0-9]+)?|live/[^/]+|@[^/]+(?:/video/[0-9]+)?|tag/[^/]+|son/[0-9]+)/?';
 const PAGE_SOURCE = `(?:${STATIC_SOURCE}|${SHARE_SOURCE})`;
 const PAGE_RE = new RegExp(`^/${PAGE_SOURCE}$`);
@@ -42,6 +42,7 @@ function robotsTxt(baseUrl) {
     'Disallow: /studio',
     'Disallow: /admin',
     'Disallow: /creer',
+    'Disallow: /recap',
     'Disallow: /recherche',
     'Disallow: /bienvenue',
     'Disallow: /reinitialiser',

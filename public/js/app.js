@@ -30,6 +30,7 @@ const liveListView = lazy(() => import('./views/live.js'), 'liveListView');
 const liveRoomView = lazy(() => import('./views/live.js'), 'liveRoomView');
 const walletView = lazy(() => import('./views/wallet.js'), 'walletView');
 const studioView = lazy(() => import('./views/studio.js'), 'studioView');
+const recapView = lazy(() => import('./views/recap.js'), 'recapView');
 import { settingsView, getTheme, setTheme } from './views/settings.js';
 const adminView = lazy(() => import('./views/admin.js'), 'adminView');
 import { loginView, signupView, forgotView, resetView, logout } from './views/auth.js';
@@ -70,6 +71,7 @@ const ROUTES = [
   { path: '/messages', view: messagesView, layout: 'app', nav: 'messages', access: 'auth', wide: true },
   { path: '/messages/:username', view: messagesView, layout: 'app', nav: 'messages', access: 'auth', wide: true },
   { path: '/creer', view: createView, layout: 'bare', access: 'auth' },
+  { path: '/recap', view: recapView, layout: 'bare', access: 'auth' },
   { path: '/portefeuille', view: walletView, layout: 'app', nav: 'more', access: 'auth' },
   { path: '/studio', view: studioView, layout: 'app', nav: 'more', access: 'auth' },
   { path: '/reglages', view: settingsView, layout: 'app', nav: 'more', access: 'auth' },

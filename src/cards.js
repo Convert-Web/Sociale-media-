@@ -415,4 +415,157 @@ async function renderCard(spec) {
   return out;
 }
 
-module.exports = { renderCard, clean, W, H };
+// ── Récap de l'année : image au format story (1080 × 1920) ─────────────────────────────────────
+const RW = 1080;
+const RH = 1920;
+// 12 345 (espace fine insécable) ; au-delà d'un million : « 1,2 M »
+function num(n) {
+  const v = Math.max(0, Math.round(Number(n) || 0));
+  if (v >= 1e6) return `${(v / 1e6).toFixed(1).replace('.', ',').replace(/,0$/, '')} M`;
+  return String(v).replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
+}
+// Singulier jusqu'à 1 (« 0 vidéo regardée »), pluriel ensuite
+const label = (n, one, many) => (Number(n) >= 2 ? many : one);
+
+// Les six chiffres de l'image : ceux qui ne sont pas nuls d'abord, dans cet ordre
+function recapTiles(r) {
+  const all = [
+    [r.viewer.videos, label(r.viewer.videos, 'vidéo regardée', 'vidéos regardées')],
+    [r.viewer.minutes, label(r.viewer.minutes, 'minute de visionnage', 'minutes de visionnage')],
+    [r.creator.posts, label(r.creator.posts, 'publication', 'publications')],
+    [r.creator.views, label(r.creator.views, 'vue reçue', 'vues reçues')],
+    [r.viewer.likes, label(r.viewer.likes, 'j’aime donné', 'j’aime donnés')],
+    [r.creator.followers, label(r.creator.followers, 'nouvel abonné', 'nouveaux abonnés')],
+    [r.creator.likes, label(r.creator.likes, 'j’aime reçu', 'j’aime reçus')],
+    [r.viewer.days, label(r.viewer.days, 'jour actif', 'jours actifs')],
+    [r.social.messages, label(r.social.messages, 'message envoyé', 'messages envoyés')],
+    [r.viewer.comments, label(r.viewer.comments, 'commentaire écrit', 'commentaires écrits')],
+    [r.social.lives.count, label(r.social.lives.count, 'LIVE lancé', 'LIVE lancés')],
+  ];
+  const kept = all.filter(([n]) => n > 0);
+  for (const t of all) if (kept.length < 6 && !kept.includes(t)) kept.push(t);
+  return kept.slice(0, 6);
+}
+
+async function renderRecap({ recap: r, avatar: face, favorite, favoriteAvatar, host }) {
+  registerFonts();
+  const canvas = createCanvas(RW, RH);
+  const g = canvas.getContext('2d');
+  g.fillStyle = INK;
+  g.fillRect(0, 0, RW, RH);
+  g.textBaseline = 'alphabetic';
+  const x = 72;
+  const col = RW - 2 * x;
+
+  brand(g, x, 88);
+  g.font = text(700, 26);
+  g.letterSpacing = '4px';
+  g.fillStyle = GOLD;
+  g.textAlign = 'right';
+  g.fillText(r.finished ? 'RÉCAP' : 'RÉCAP · EN COURS', RW - x, 128);
+  g.textAlign = 'left';
+  g.letterSpacing = '0px';
+
+  // « Mon année » puis l'année, en très grand, au dégradé du logo
+  g.font = title(118);
+  g.fillStyle = WHITE;
+  g.fillText('Mon année', x - 4, 300);
+  g.font = title(300);
+  const yw = g.measureText(String(r.year)).width;
+  g.fillStyle = gradient(g, x, 330, x + yw, 570, 'logo');
+  g.fillText(String(r.year), x - 10, 560);
+
+  // Le compte : photo cerclée du dégradé, nom et @nom
+  const ar = 62;
+  const acx = x + ar + 8;
+  const acy = 680;
+  g.fillStyle = gradient(g, acx - ar - 8, acy - ar - 8, acx + ar + 8, acy + ar + 8, 'logo');
+  g.beginPath();
+  g.arc(acx, acy, ar + 8, 0, Math.PI * 2);
+  g.fill();
+  g.fillStyle = INK;
+  g.beginPath();
+  g.arc(acx, acy, ar + 3, 0, Math.PI * 2);
+  g.fill();
+  avatar(g, face, acx, acy, ar, { name: r.user.displayName, username: r.user.username });
+  const nx = acx + ar + 36;
+  const ncol = RW - x - nx;
+  g.font = text(700, 46);
+  g.fillStyle = WHITE;
+  g.fillText(lines(g, r.user.displayName || r.user.username, ncol, 1)[0] || '', nx, acy - 6);
+  g.font = text(500, 32);
+  g.fillStyle = MUTED;
+  g.fillText(lines(g, `@${r.user.username}`, ncol, 1)[0] || '', nx, acy + 42);
+
+  // Mon style de l'année
+  g.font = text(700, 26);
+  g.letterSpacing = '4px';
+  g.fillStyle = GOLD;
+  g.fillText('MON STYLE', x, 830);
+  g.letterSpacing = '0px';
+  const t = fit(g, r.persona.title, col, 2, 92, 56);
+  const below = drawLines(g, t.lines, x, 850, t.size, Math.round(t.size * 1.06), WHITE);
+
+  // Six chiffres en tuiles
+  const gap = 24;
+  const tw = (col - gap) / 2;
+  const th = 176;
+  const top = Math.max(990, below + 48);
+  recapTiles(r).forEach(([n, what], i) => {
+    const tx = x + (i % 2) * (tw + gap);
+    const ty = top + Math.floor(i / 2) * (th + gap);
+    g.fillStyle = TILE;
+    g.beginPath();
+    g.roundRect(tx, ty, tw, th, 36);
+    g.fill();
+    g.font = title(80);
+    g.fillStyle = WHITE;
+    g.fillText(num(n), tx + 36, ty + 96);
+    g.font = text(500, 30);
+    g.fillStyle = MUTED;
+    g.fillText(lines(g, what, tw - 72, 1)[0] || '', tx + 36, ty + 144);
+  });
+
+  // Compte préféré (public seulement) et hashtags de l'année
+  let y = top + 3 * th + 2 * gap + 56;
+  if (favorite) {
+    const fr = 34;
+    avatar(g, favoriteAvatar, x + fr, y + fr, fr, { name: favorite.displayName, username: favorite.username });
+    g.font = text(500, 28);
+    g.fillStyle = MUTED;
+    g.fillText('Compte préféré', x + fr * 2 + 24, y + 26);
+    g.font = text(700, 34);
+    g.fillStyle = WHITE;
+    g.fillText(lines(g, `@${favorite.username}`, col - fr * 2 - 24, 1)[0] || '', x + fr * 2 + 24, y + 66);
+    y += fr * 2 + 24;
+  }
+  const tags = (r.viewer.tags || []).map((tag) => `#${clean(tag)}`).filter((tag) => tag.length > 1);
+  if (tags.length) {
+    let px = x;
+    g.font = text(700, 30);
+    for (const tag of tags) {
+      const w = Math.min(col, g.measureText(tag).width + 48);
+      if (px + w > RW - x) break;
+      g.fillStyle = TILE;
+      g.beginPath();
+      g.roundRect(px, y, w, 64, 32);
+      g.fill();
+      g.fillStyle = SOFT;
+      g.fillText(lines(g, tag, w - 48, 1)[0], px + 24, y + 43);
+      px += w + 16;
+    }
+  }
+
+  if (host) {
+    g.font = text(500, 26);
+    g.fillStyle = MUTED;
+    g.textAlign = 'center';
+    g.fillText(host, RW / 2, RH - 60);
+    g.textAlign = 'left';
+  }
+  let out = await canvas.encode('jpeg', 90);
+  if (out.length > 900 * 1024) out = await canvas.encode('jpeg', 80);
+  return out;
+}
+
+module.exports = { renderCard, renderRecap, recapTiles, clean, W, H };
