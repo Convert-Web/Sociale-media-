@@ -2,6 +2,7 @@
 // poignée, glisser vers le bas pour fermer, toucher le fond pour fermer, zone de saisie
 // toujours au-dessus du clavier.
 import { h, icon } from '../dom.js';
+import { openLayer } from '../router.js';
 
 let current = null;
 
@@ -77,10 +78,12 @@ export function openSheet({ title, body, footer = null, onClose, tall = false, s
   document.addEventListener('keydown', onKey);
 
   let closed = false;
+  let leave = null;
   function close({ instant = false } = {}) {
     if (closed) return;
     closed = true;
     current = null;
+    leave?.();
     vv?.removeEventListener('resize', fitKeyboard);
     vv?.removeEventListener('scroll', fitKeyboard);
     document.removeEventListener('keydown', onKey);
@@ -98,6 +101,8 @@ export function openSheet({ title, body, footer = null, onClose, tall = false, s
   document.body.append(backdrop);
   if (side) document.body.classList.add('side-open');
   current = { close, side };
+  // Bouton retour du téléphone : ferme la feuille (pas le panneau latéral des grands écrans)
+  if (!side) leave = openLayer(() => close());
   if (!side) fitKeyboard();
   return { close, setTitle: (t) => (titleEl.textContent = t), el: sheet };
 }

@@ -4,7 +4,7 @@
 // et publication en arrière-plan (l'envoi continue pendant que l'on regarde des vidéos).
 import { api, enc } from '../api.js';
 import { store } from '../store.js';
-import { navigate } from '../router.js';
+import { navigate, goBack } from '../router.js';
 import { h, icon, avatar, toast, spinner, emptyState, short, duration, shrinkImage, confirmDialog, timeAgo, debounce } from '../dom.js';
 import { openSheet, closeSheet } from '../components/sheet.js';
 import { readVideoInfo, isVideoFile, maxSeconds, reportImportIssue } from '../components/video.js';
@@ -130,7 +130,7 @@ export async function createView(ctx) {
   const leave = async () => {
     if (S.filming && !S.file && !(await confirmDialog('Abandonner ?', 'Ce que tu as filmé sera perdu.', 'Abandonner'))) return;
     if ((S.file || S.photos.length) && !(await confirmDialog('Abandonner ?', 'Ta vidéo et tes modifications seront perdues (sauf si tu les gardes en brouillon).', 'Abandonner'))) return;
-    history.length > 1 ? history.back() : navigate('/');
+    goBack('/');
   };
 
   // « Réagir en vidéo » : l'actualité accompagne la publication
@@ -194,7 +194,7 @@ export async function createView(ctx) {
       S.sourceBlob = await loadVideoBlob(post.video, (p) => (wait.lastChild.textContent = `Chargement de la vidéo d’origine… ${Math.round(p * 100)} %`));
       S.maxDur = S.kind === 'duet' ? Math.min(maxSeconds(), post.video.duration || 60) : Math.min(60, maxSeconds());
     } catch (err) {
-      return h('div', { class: 'create' }, h('div', { class: 'create-wait' }, emptyState('alert', 'Impossible', err.message, h('button', { type: 'button', class: 'btn btn-primary', onclick: () => history.back() }, 'Retour'))));
+      return h('div', { class: 'create' }, h('div', { class: 'create-wait' }, emptyState('alert', 'Impossible', err.message, h('button', { type: 'button', class: 'btn btn-primary', onclick: () => goBack('/') }, 'Retour'))));
     }
   }
 
@@ -539,7 +539,7 @@ export async function createView(ctx) {
     function recorderStream() {
       const v = videoForRecorder();
       if (!S.sound) return new MediaStream([v, ...(micTrack ? [micTrack] : [])]);
-      ac = ac || new AudioContext();
+      ac = ac || new (window.AudioContext || window.webkitAudioContext)();
       const dest = ac.createMediaStreamDestination();
       if (micOn && micTrack) ac.createMediaStreamSource(new MediaStream([micTrack])).connect(dest);
       if (!soundEl) {
@@ -1358,7 +1358,7 @@ export async function createView(ctx) {
       let info = S.info;
       const needsMix = (S.sound && !S.soundBaked) || S.kind;
       if (needsMix) {
-        const ac = new AudioContext(); // créé pendant le toucher : le son est permis sur iPhone
+        const ac = new (window.AudioContext || window.webkitAudioContext)(); // créé pendant le toucher : le son est permis sur iPhone
         const overlay = progressOverlay('Préparation de ta vidéo…', 'Garde cet écran ouvert pendant le montage.');
         try {
           if (S.kind === 'duet') file = await composeDuet({ camFile: S.file, originalBlob: S.sourceBlob, duration: Math.min(S.info.duration, S.source.video.duration || S.info.duration), ac, onProgress: overlay.set });

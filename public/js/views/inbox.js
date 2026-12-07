@@ -1,7 +1,7 @@
 // Boîte de réception (nouveaux abonnés, activité, demandes, conversations) et page Activité (filtres).
 import { api, enc } from '../api.js';
 import { store, fastPoll } from '../store.js';
-import { navigate } from '../router.js';
+import { navigate, goBack } from '../router.js';
 import { h, icon, avatar, timeAgo, emptyState, spinner, toast, verifiedMark, scrollRoot } from '../dom.js';
 import { followButton } from '../components/userlist.js';
 import { pickUser } from './messages.js';
@@ -269,7 +269,7 @@ export async function activityView(ctx) {
   const type = ctx.query.get('type') || '';
   const requestsOnly = type === 'demandes';
   ctx.title = requestsOnly ? 'Demandes d’abonnement — AURUM' : 'Activité — AURUM';
-  const back = h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Retour', onclick: () => (history.length > 1 ? history.back() : navigate('/boite')) }, icon('back'));
+  const back = h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Retour', onclick: () => goBack('/boite') }, icon('back'));
   const chips = requestsOnly ? null : h('div', { class: 'chips' }, FILTERS.map(([k, label]) => h('a', { href: k ? `/activite?type=${k}` : '/activite', class: `chip${k === type ? ' on' : ''}` }, label)));
   const list = h('div', { class: 'n-list' }, spinner());
   const root = h('div', { class: 'page activity' }, h('header', { class: 'page-head' }, back, h('h1', null, requestsOnly ? 'Demandes d’abonnement' : 'Activité'), h('span', { class: 'icon-btn' })), chips);

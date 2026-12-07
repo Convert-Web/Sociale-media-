@@ -3,21 +3,9 @@ const express = require('express');
 const { requireAuth } = require('../auth');
 const { fail } = require('../http');
 const { vapidKeys, sendPush } = require('../push');
-const net = require('node:net');
+const { publicEndpoint } = require('../netguard');
 
 const MAX_DEVICES = 10; // appareils par compte
-
-// Adresse d'un service de notifications : un nom public en https, jamais une adresse interne
-function publicEndpoint(value) {
-  let u;
-  try {
-    u = new URL(value);
-  } catch {
-    return false;
-  }
-  const host = u.hostname.replace(/^\[|\]$/g, '').replace(/\.$/, '');
-  return u.protocol === 'https:' && !u.port && !u.username && !u.password && !net.isIP(host) && host.includes('.') && !/\.(local|localhost|internal)$/.test(host);
-}
 
 module.exports = function pushRoutes(ctx) {
   const r = express.Router();

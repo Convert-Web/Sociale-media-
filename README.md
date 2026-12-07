@@ -55,9 +55,13 @@ discrète autour des lettres et des icônes. Titres en Bricolage Grotesque, text
 ## Qualité, sécurité, conformité
 
 - **Sécurité** : HTTPS imposé (redirection et HSTS « preload »), politique de sécurité du contenu
-  (CSP), cookie de session `HttpOnly`/`Secure`/`SameSite`, en-tête anti-CSRF sur toute l'API,
-  mots de passe chiffrés (scrypt) ; aucune clé d'API côté navigateur (Stripe, Brevo, traduction,
-  base de données : uniquement sur le serveur).
+  (CSP), cookie de session `HttpOnly`/`Secure`/`SameSite`, en-tête anti-CSRF sur toute l'API, et
+  toute écriture venue d'un autre site refusée (`Sec-Fetch-Site`) ; fenêtre isolée des autres sites
+  (`Cross-Origin-Opener-Policy`), réponses de l'API réservées à AURUM (`Cross-Origin-Resource-Policy`) ;
+  le serveur ne contacte jamais une adresse interne (notifications du téléphone et flux de l'Actu,
+  vérifié jusqu'au moment de la connexion) ; clé de la tâche planifiée comparée à durée constante ;
+  liens de retour limités aux adresses du site ; mots de passe chiffrés (scrypt) ; aucune clé d'API
+  côté navigateur (Stripe, Brevo, traduction, base de données : uniquement sur le serveur).
 - **Anti-spam** : limites par adresse IP (connexion, créations de compte, API), champ piège et
   délai minimal à l'inscription, rafales limitées par compte (publications, commentaires,
   messages), compte bloqué après des essais de mot de passe ratés, e-mails jetables refusés,
@@ -74,7 +78,12 @@ discrète autour des lettres et des icônes. Titres en Bricolage Grotesque, text
   images d'aperçu des vidéos en 1440 px.
 - **Vitesse** : écrans rares (caméra, LIVE, portefeuille, studio, administration) chargés à la
   demande, icônes compressées (pngquant), cache long des polices et images, application gardée
-  sur le téléphone (service worker), ouverture instantanée.
+  sur le téléphone (service worker), ouverture instantanée ; aucun flou d'arrière-plan (très coûteux
+  au-dessus d'une vidéo ou de la caméra), images décodées hors du fil principal.
+- **Téléphone (Android, iPhone)** : le bouton retour et le geste retour ferment d'abord la fenêtre
+  ouverte (commentaires, partage, menu, stories, photo agrandie), une à une, sans entrée
+  d'historique fantôme ; copie des liens possible même dans les navigateurs intégrés aux autres
+  applications (sinon le lien s'affiche, prêt à copier).
 - **Données personnelles** : politique de confidentialité (RGPD) complète, CGU, CGV, mentions
   légales (informations de l'éditeur à saisir dans Administration → Légal), bannière cookies
   (refuser aussi simple qu'accepter), mesure d'audience anonyme sans cookie.
@@ -159,7 +168,7 @@ dimensionnés pour une communauté qui démarre :
 npm test
 ```
 
-102 tests d'intégration (vrai serveur, base temporaire) couvrent :
+118 tests d'intégration (vrai serveur, base temporaire) couvrent :
 
 - **Comptes** : inscription (âge, mot de passe, conditions, numéro de téléphone, code SMS), connexion,
   blocage après des essais ratés, mot de passe oublié, export des données, suppression du compte.
@@ -176,6 +185,10 @@ npm test
   portefeuille, studio.
 - **Exploitation** : modération, tâche planifiée, ménage des fichiers jamais publiés, contenu de
   démonstration, adresses des pages, reprise d'une base AURUM.
+- **Sécurité, téléphone** : en-têtes identiques sur Vercel et sur le serveur, écritures venues d'un
+  autre site, adresses internes refusées (notifications), clé de la tâche planifiée ; bouton retour
+  (fenêtres empilées, fermeture par la croix, navigation dans la foulée, envoi en cours) dans un faux
+  navigateur dont l'historique se comporte comme le vrai.
 
 ## Architecture
 

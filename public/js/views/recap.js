@@ -2,7 +2,7 @@
 // story (toucher à droite : suivant, à gauche : précédent, maintenir : pause), puis l'image à partager,
 // dessinée par le serveur au format story. Les écrans sans chiffre sont sautés.
 import { api, enc } from '../api.js';
-import { navigate } from '../router.js';
+import { navigate, goBack } from '../router.js';
 import { h, icon, avatar, toast, spinner, emptyState, verifiedMark } from '../dom.js';
 import { parisMonth } from '../components/recap-entry.js';
 
@@ -18,8 +18,7 @@ const kicker = (text) => h('p', { class: 'rc-kicker' }, text);
 const person = (u, size = 'xl') => h('span', { class: 'rc-person' }, avatar(u, size), h('span', null, h('b', null, u.displayName, u.verified ? verifiedMark() : null), h('small', null, `@${u.username}`)));
 
 function leave() {
-  if (history.length > 1) history.back();
-  else navigate('/');
+  goBack('/');
 }
 
 // Les écrans du récap, dans l'ordre ; null quand il n'y a rien à montrer

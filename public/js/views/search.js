@@ -1,7 +1,7 @@
 // Recherche : suggestions pendant la saisie, historique, puis résultats en onglets
 // (Top, Comptes, Vidéos, Sons, Hashtags, LIVE).
 import { api, enc } from '../api.js';
-import { navigate } from '../router.js';
+import { navigate, goBack } from '../router.js';
 import { h, icon, short, count, debounce, emptyState, spinner, avatar, toast } from '../dom.js';
 import { searchBar, cleanQuery, revealActive } from './explore.js';
 import { videoGrid, tile } from '../components/grid.js';
@@ -56,7 +56,7 @@ export async function searchView(ctx) {
   const type = TABS.some(([k]) => k === ctx.query.get('type')) ? ctx.query.get('type') : 'top';
   ctx.title = q ? `${q} — Recherche AURUM` : 'Recherche — AURUM';
   const bar = searchBar(q, { autofocus: !q });
-  const back = h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Retour', onclick: () => (history.length > 1 ? history.back() : navigate('/explorer')) }, icon('back'));
+  const back = h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Retour', onclick: () => goBack('/explorer') }, icon('back'));
   const head = h('header', { class: 'page-head sticky search-head' }, back, bar);
   const body = h('div', { class: 'search-body' });
   const cleanups = [];

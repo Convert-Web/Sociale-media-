@@ -128,7 +128,7 @@ function ensure() {
   // Commandes de l'écran verrouillé
   if ('mediaSession' in navigator) {
     const ms = navigator.mediaSession;
-    ms.setActionHandler('play', () => audio.play());
+    ms.setActionHandler('play', () => audio.play().catch(() => {}));
     ms.setActionHandler('pause', () => audio.pause());
     ms.setActionHandler('seekbackward', () => seekBy(-15));
     ms.setActionHandler('seekforward', () => seekBy(30));

@@ -2,7 +2,7 @@
 // en cadeaux pendant les LIVE, historique.
 import { api } from '../api.js';
 import { store } from '../store.js';
-import { navigate, safePath } from '../router.js';
+import { navigate, safePath, goBack } from '../router.js';
 import { h, icon, money, num, timeAgo, toast, modal, emptyState, deName } from '../dom.js';
 import { inviteFriends } from '../components/invite.js';
 
@@ -77,7 +77,7 @@ export async function walletView(ctx) {
   return h(
     'div',
     { class: 'page wallet' },
-    h('header', { class: 'page-head' }, h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Retour', onclick: () => (window.history.length > 1 ? window.history.back() : navigate('/reglages')) }, icon('back')), h('h1', null, 'Portefeuille'), h('span', { class: 'icon-btn' })),
+    h('header', { class: 'page-head' }, h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Retour', onclick: () => goBack('/reglages') }, icon('back')), h('h1', null, 'Portefeuille'), h('span', { class: 'icon-btn' })),
     back ? h('a', { href: back, class: 'btn btn-primary btn-block wallet-back' }, icon('live', 'icon-sm'), 'Revenir au LIVE') : null,
     h('div', { class: 'balance-cards' },
       h('div', { class: 'balance coins' }, h('small', null, 'Pièces'), h('div', { class: 'balance-num' }, icon('coin'), coins), h('p', null, 'Pour offrir des cadeaux pendant les LIVE.')),

@@ -1,9 +1,9 @@
 // Aide (questions fréquentes) et règles de la communauté.
 import { store } from '../store.js';
-import { navigate } from '../router.js';
+import { goBack } from '../router.js';
 import { h, icon } from '../dom.js';
 
-const back = () => h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Retour', onclick: () => (history.length > 1 ? history.back() : navigate(store.user ? '/reglages' : '/')) }, icon('back'));
+const back = () => h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Retour', onclick: () => goBack(store.user ? '/reglages' : '/') }, icon('back'));
 const qa = (q, ...a) => h('details', { class: 'faq' }, h('summary', null, q), h('div', { class: 'faq-a' }, ...a.map((x) => (typeof x === 'string' ? h('p', null, x) : x))));
 
 export function helpView(ctx) {

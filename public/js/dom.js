@@ -1,6 +1,7 @@
 // Utilitaires d'interface : création d'éléments sûre (jamais d'innerHTML avec des données membres),
 // formatage, composants génériques (avatar, toast, modale, menu, visionneuse).
 import { iconSvg } from './icons.js';
+import { openLayer } from './router.js';
 
 const PROPS = new Set(['value', 'checked', 'disabled', 'selected', 'hidden', 'multiple', 'readOnly', 'required', 'autofocus']);
 
@@ -36,6 +37,8 @@ export function h(tag, props, ...children) {
       else el.setAttribute(k, v === true ? '' : String(v));
     }
   }
+  // Images décodées hors du fil principal : le défilement ne saccade pas pendant le décodage
+  if (tag === 'img' && !props?.decoding) el.decoding = 'async';
   append(el, children);
   return el;
 }
@@ -267,13 +270,58 @@ export async function shareLink(title, path, { native = true } = {}) {
       if (err?.name === 'AbortError') return false;
     }
   }
-  try {
-    await navigator.clipboard.writeText(url);
-    toast('Lien copié');
-  } catch {
-    toast(url);
-  }
+  await copyWithToast(url, 'Lien copié');
   return true;
+}
+
+// Copier un texte. Presse-papiers moderne d'abord ; sinon (navigateur intégré à Instagram, Snapchat…,
+// ancien iPhone, autorisation refusée) l'ancienne méthode, lancée pendant le toucher. true si c'est fait.
+export async function copyText(text) {
+  if (navigator.clipboard?.writeText && window.isSecureContext !== false) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      /* refusé : l'ancienne méthode est essayée */
+    }
+  }
+  const area = document.createElement('textarea');
+  area.value = text;
+  area.setAttribute('readonly', ''); // pas de clavier
+  area.style.cssText = 'position:fixed;top:0;left:0;width:1px;height:1px;padding:0;border:0;opacity:0;font-size:16px';
+  document.body.append(area);
+  const selection = document.getSelection();
+  const kept = selection?.rangeCount ? selection.getRangeAt(0) : null;
+  area.focus({ preventScroll: true });
+  area.select();
+  area.setSelectionRange(0, text.length); // iPhone
+  let done = false;
+  try {
+    done = document.execCommand('copy');
+  } catch {
+    done = false;
+  }
+  area.remove();
+  if (kept && selection) {
+    selection.removeAllRanges();
+    selection.addRange(kept);
+  }
+  return done;
+}
+
+// Copier, et le dire. Copie impossible : le texte s'affiche, déjà sélectionné, pour un appui long.
+export async function copyWithToast(text, message = 'Copié') {
+  if (await copyText(text)) {
+    toast(message);
+    return true;
+  }
+  const field = h('input', { class: 'input', readonly: true, value: text, 'aria-label': 'Texte à copier', onfocus: (e) => e.target.select() });
+  modal('Copier', h('div', { class: 'modal-body', style: { display: 'grid', gap: '12px' } }, h('p', { class: 'text-2' }, 'Appuie longuement sur le texte, puis choisis « Copier ».'), field), { stack: true });
+  setTimeout(() => {
+    field.focus({ preventScroll: true });
+    field.select();
+  }, 60);
+  return false;
 }
 
 // ---------------------------------------------------------------------------
@@ -307,6 +355,7 @@ function dropModal(el) {
   openModals.splice(i, 1);
   el.remove();
   if (!openModals.length) document.body.style.overflow = '';
+  el._leave?.();
   el._onClose?.();
 }
 export function modal(title, body, { onClose, stack = false } = {}) {
@@ -329,6 +378,7 @@ export function modal(title, body, { onClose, stack = false } = {}) {
     ),
   );
   backdrop._onClose = onClose;
+  backdrop._leave = openLayer(close); // bouton retour du téléphone : ferme la fenêtre
   // Ouverte depuis une feuille (commentaires, brouillons…) : affichée par-dessus, et non derrière
   if (document.querySelector('.sheet-backdrop')) backdrop.classList.add('over-sheet');
   document.body.append(backdrop);
@@ -353,9 +403,11 @@ export function lightbox(src) {
   const img = h('img', { src, alt: 'Photo agrandie', draggable: 'false' });
   const box = h('div', { class: 'lightbox', role: 'dialog', 'aria-label': 'Photo' }, img, h('button', { class: 'lightbox-close', 'aria-label': 'Fermer' }, icon('x')));
   let closing = false;
+  let leave = null;
   const close = () => {
     if (closing) return;
     closing = true;
+    leave?.();
     document.removeEventListener('keydown', onKey);
     box.classList.add('closing');
     setTimeout(() => box.remove(), 220);
@@ -387,6 +439,7 @@ export function lightbox(src) {
   box.addEventListener('pointerup', end);
   box.addEventListener('pointercancel', end);
   document.body.append(box);
+  leave = openLayer(close);
 }
 
 // Squelettes de chargement : grille de vidéos
@@ -411,6 +464,8 @@ export function skeletonPosts(n = 3) {
 }
 
 let openMenu = null;
+let menuLeave = null;
+let menuDismiss = null;
 export function popMenu(anchor, items) {
   closeMenu();
   const menu = h(
@@ -438,11 +493,21 @@ export function popMenu(anchor, items) {
   menu.style.top = `${Math.min(r.bottom + 6, window.innerHeight - menu.offsetHeight - 10)}px`;
   menu.style.left = `${Math.max(10, Math.min(r.right - mw, window.innerWidth - mw - 10))}px`;
   openMenu = menu;
-  setTimeout(() => document.addEventListener('click', closeMenu, { once: true }), 0);
+  menuLeave = openLayer(closeMenu);
+  // Le clic suivant, n'importe où, ferme ce menu-ci (et seulement lui : un menu fermé autrement,
+  // par Échap ou le bouton retour, ne doit pas refermer le prochain dès son ouverture)
+  const dismiss = () => openMenu === menu && closeMenu();
+  menuDismiss = dismiss;
+  setTimeout(() => openMenu === menu && document.addEventListener('click', dismiss, { once: true }), 0);
 }
 export function closeMenu() {
+  if (menuDismiss) document.removeEventListener('click', menuDismiss);
+  menuDismiss = null;
   openMenu?.remove();
   openMenu = null;
+  const leave = menuLeave;
+  menuLeave = null;
+  leave?.();
 }
 
 export async function confirmDialog(title, text, confirmLabel = 'Confirmer', danger = true) {

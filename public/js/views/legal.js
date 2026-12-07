@@ -3,7 +3,7 @@
 // elles restent dans la base, jamais dans le code.
 import { api } from '../api.js';
 import { store } from '../store.js';
-import { navigate } from '../router.js';
+import { goBack } from '../router.js';
 import { h, icon } from '../dom.js';
 
 const UPDATED = '6 décembre 2026';
@@ -169,7 +169,7 @@ export async function legalView(ctx) {
   return h(
     'article',
     { class: 'page legal' },
-    h('header', { class: 'page-head' }, h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Retour', onclick: () => (history.length > 1 ? history.back() : navigate(store.user ? '/reglages' : '/')) }, icon('back')), h('h1', null, page.title), h('span', { class: 'icon-btn' })),
+    h('header', { class: 'page-head' }, h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Retour', onclick: () => goBack(store.user ? '/reglages' : '/') }, icon('back')), h('h1', null, page.title), h('span', { class: 'icon-btn' })),
     h('p', { class: 'muted small' }, `Mise à jour : ${UPDATED}`),
     ...page.body,
   );

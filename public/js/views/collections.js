@@ -1,13 +1,13 @@
 // Pages d'un hashtag et d'un son : en-tête, compteurs, vidéos populaires ;
 // pour un son : écoute, favoris et « Utiliser ce son ».
 import { api, enc } from '../api.js';
-import { navigate } from '../router.js';
+import { goBack } from '../router.js';
 import { h, icon, short, count, emptyState, toast, avatar, duration } from '../dom.js';
 import { videoGrid } from '../components/grid.js';
 import { needLogin } from '../components/actions.js';
 import { shareLink } from '../dom.js';
 
-const backBtn = () => h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Retour', onclick: () => (history.length > 1 ? history.back() : navigate('/explorer')) }, icon('back'));
+const backBtn = () => h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Retour', onclick: () => goBack('/explorer') }, icon('back'));
 
 // Lien incomplet ou invalide : un message clair et un chemin vers l'Explorer
 const notFound = (ic, title) =>

@@ -3,6 +3,7 @@
 // Les clés VAPID sont générées une seule fois puis conservées dans la base :
 // aucune configuration n'est nécessaire chez l'hébergeur.
 const webpush = require('web-push');
+const { publicEndpoint, pushAgent } = require('./netguard');
 
 let cached = null;
 
@@ -26,7 +27,8 @@ function subject(config) {
 // Envoie une notification à tous les appareils d'un membre (sans jamais faire échouer la requête).
 async function sendPush(ctx, userId, payload) {
   try {
-    const subs = await ctx.db.all('SELECT * FROM push_subscriptions WHERE user_id = ?', userId);
+    // Une adresse d'abonnement qui ne mène pas à un service public n'est jamais contactée
+    const subs = (await ctx.db.all('SELECT * FROM push_subscriptions WHERE user_id = ?', userId)).filter((s) => publicEndpoint(s.endpoint));
     if (!subs.length) return 0;
     const { publicKey, privateKey } = await vapidKeys(ctx);
     const send = ctx.pushSender || webpush.sendNotification;
@@ -37,7 +39,7 @@ async function sendPush(ctx, userId, payload) {
         await send(
           { endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } },
           body,
-          { vapidDetails: { subject: subject(ctx.config), publicKey, privateKey }, TTL: 24 * 3600, urgency: 'high', timeout: 4000 },
+          { vapidDetails: { subject: subject(ctx.config), publicKey, privateKey }, TTL: 24 * 3600, urgency: 'high', timeout: 4000, agent: pushAgent },
         );
         delivered++;
       } catch (err) {
@@ -66,7 +68,7 @@ async function sendPushToAll(ctx, payload, { pref = null, budget = 8000 } = {}) 
     const rows = await ctx.db.all(
       'SELECT ps.id, ps.endpoint, ps.p256dh, ps.auth, u.notify_prefs FROM push_subscriptions ps JOIN users u ON u.id = ps.user_id WHERE u.banned_at IS NULL',
     );
-    const subs = pref ? rows.filter((r) => prefs(r)[pref] !== false) : rows;
+    const subs = rows.filter((r) => publicEndpoint(r.endpoint) && (!pref || prefs(r)[pref] !== false));
     if (!subs.length) return 0;
     const { publicKey, privateKey } = await vapidKeys(ctx);
     const send = ctx.pushSender || webpush.sendNotification;
@@ -81,7 +83,7 @@ async function sendPushToAll(ctx, payload, { pref = null, budget = 8000 } = {}) 
           await send(
             { endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } },
             body,
-            { vapidDetails: { subject: subject(ctx.config), publicKey, privateKey }, TTL: 6 * 3600, urgency: 'normal', timeout: 4000 },
+            { vapidDetails: { subject: subject(ctx.config), publicKey, privateKey }, TTL: 6 * 3600, urgency: 'normal', timeout: 4000, agent: pushAgent },
           );
           delivered++;
         } catch (err) {

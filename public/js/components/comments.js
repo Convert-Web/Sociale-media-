@@ -3,8 +3,9 @@
 // suggestions @ et #, émojis rapides, appui long pour répondre, copier, épingler, supprimer, signaler.
 import { api } from '../api.js';
 import { store } from '../store.js';
-import { h, icon, avatar, richText, short, toast, timeAgo, spinner, autosize, verifiedMark, emptyState } from '../dom.js';
+import { h, icon, avatar, richText, short, toast, timeAgo, spinner, autosize, verifiedMark, emptyState, copyWithToast } from '../dom.js';
 import { openSheet } from './sheet.js';
+import { openLayer } from '../router.js';
 import { needLogin } from './actions.js';
 import { attachMentions } from './mentions.js';
 import { reportDialog } from './report.js';
@@ -184,12 +185,7 @@ export function openComments(post, { onCount, focusId = null, focusParent = null
     const item = (ic, text, fn, danger) => h('button', { type: 'button', class: `opt-item${danger ? ' danger' : ''}`, onclick: () => { m.close(); fn(); } }, h('span', { class: 'opt-ic' }, icon(ic)), text);
     items.push(item('comment', 'Répondre', () => startReply(c)));
     items.push(item('copy', 'Copier', async () => {
-      try {
-        await navigator.clipboard.writeText(c.body);
-        toast('Commentaire copié');
-      } catch {
-        /* presse-papiers refusé */
-      }
+      await copyWithToast(c.body, 'Commentaire copié');
     }));
     if (c.canPin) {
       items.push(item('pushpin', c.pinned ? 'Désépingler' : 'Épingler', async () => {
@@ -235,9 +231,15 @@ export function openComments(post, { onCount, focusId = null, focusParent = null
   // Petite feuille d'options par-dessus la feuille des commentaires
   function openSheetOver(content) {
     const back = h('div', { class: 'mini-sheet-backdrop' }, h('div', { class: 'mini-sheet' }, h('span', { class: 'sheet-handle' }), content));
-    const close = () => back.remove();
+    let leave = null;
+    const close = () => {
+      if (!back.isConnected) return;
+      back.remove();
+      leave?.();
+    };
     back.addEventListener('click', (e) => e.target === back && close());
     document.body.append(back);
+    leave = openLayer(close);
     return { close };
   }
 

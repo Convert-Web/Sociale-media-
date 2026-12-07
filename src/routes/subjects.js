@@ -2,12 +2,20 @@
 // Le Sujet du jour : le sujet en cours, ses réponses (visibles une fois qu'on a répondu), l'Or d'hier,
 // la série de jours ; programmation par l'administration ; tâche planifiée de 19 h.
 const express = require('express');
+const crypto = require('node:crypto');
 const { requireAdmin } = require('../auth');
 const { fail, text, intParam } = require('../http');
 const { VIEWER, FRIEND_OF, VISIBLE, POST_SELECT, serializePost, getPost } = require('../social');
 const S = require('../subjects');
 
 const PAGE = 18;
+
+// Clé de la tâche planifiée comparée à durée constante : le temps de réponse ne la trahit pas
+function sameSecret(given, expected) {
+  const a = crypto.createHash('sha256').update(String(given || '')).digest();
+  const b = crypto.createHash('sha256').update(String(expected)).digest();
+  return crypto.timingSafeEqual(a, b);
+}
 
 module.exports = function subjectRoutes(ctx) {
   const r = express.Router();
@@ -143,7 +151,7 @@ module.exports = function subjectRoutes(ctx) {
 
   // ── Tâche planifiée de 19 h (Vercel Cron) : Or d'hier, sujet du jour, notification à tous ──
   r.get('/cron/subject', async (req, res) => {
-    const authorized = Boolean(config.cronSecret) && req.get('authorization') === `Bearer ${config.cronSecret}`;
+    const authorized = Boolean(config.cronSecret) && sameSecret(req.get('authorization'), `Bearer ${config.cronSecret}`);
     if (config.cronSecret && !authorized) fail(401, 'Accès refusé.');
     res.setHeader('Cache-Control', 'no-store');
     // Sans CRON_SECRET, l'adresse reste ouverte (la tâche de Vercel l'appelle sans clé) :

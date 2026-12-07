@@ -45,6 +45,11 @@ function securityHeaders(config) {
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
     // Caméra et micro : création de vidéos et LIVE, sur ce site uniquement
     res.setHeader('Permissions-Policy', 'camera=(self), microphone=(self), geolocation=(), display-capture=(self)');
+    // Fenêtre isolée des autres sites (une page ouverte depuis AURUM ne peut pas la piloter), pas de
+    // lecteur Flash/PDF tiers, page rangée dans son propre processus
+    res.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
+    res.setHeader('X-Permitted-Cross-Domain-Policies', 'none');
+    res.setHeader('Origin-Agent-Cluster', '?1');
     if (config.cookieSecure) res.setHeader('Strict-Transport-Security', 'max-age=63072000; includeSubDomains; preload');
     next();
   };
@@ -76,6 +81,11 @@ async function createApp(config, overrides = {}) {
   // nouvelle version existe et se met à jour d'elle-même, sans requête supplémentaire
   app.use('/api', (_req, res, next) => {
     res.setHeader('X-Vibz-Version', config.version);
+    next();
+  });
+  // Réponses de l'API : lisibles par AURUM seulement (jamais intégrées par un autre site)
+  app.use('/api', (_req, res, next) => {
+    res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
     next();
   });
   app.use('/api', csrfGuard, loadUser(ctx));
@@ -192,4 +202,4 @@ async function createApp(config, overrides = {}) {
   return { app, ctx };
 }
 
-module.exports = { createApp };
+module.exports = { createApp, securityHeaders };
