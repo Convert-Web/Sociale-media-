@@ -311,7 +311,7 @@ self.addEventListener('push', (event) => {
         if (prev && prev.data && prev.data.kind === data.kind) {
           count = (prev.data.count || 1) + 1;
           actors = [...new Set([...(prev.data.actors || []), ...actors])];
-          if (data.kind === 'dm') body = `${plural(count, 'nouveau message', 'nouveaux messages')} · ${data.body}`;
+          if (data.kind === 'dm' || data.kind === 'group') body = `${plural(count, 'nouveau message', 'nouveaux messages')} · ${data.body}`;
           if (data.kind === 'like' && actors.length > 1) {
             title = `${actors[actors.length - 1]} et ${plural(actors.length - 1, 'autre personne', 'autres personnes')}`;
             body = `ont aimé ${data.what || 'ta vidéo'}.`;

@@ -35,6 +35,8 @@ const LIMITS = {
   comment: { table: 'comments', col: 'user_id', max: 40, ms: 600e3, msg: 'Trop de commentaires en peu de temps. Patiente quelques minutes.' },
   message: { table: 'messages', col: 'sender_id', max: 60, ms: 300e3, msg: 'Trop de messages d’affilée. Patiente quelques minutes.' },
   story: { table: 'stories', col: 'user_id', max: 30, ms: 86400e3, msg: 'Limite de stories atteinte pour aujourd’hui.' },
+  gmessage: { table: 'chat_messages', col: 'sender_id', max: 60, ms: 300e3, msg: 'Trop de messages d’affilée. Patiente quelques minutes.' },
+  group: { table: 'chat_groups', col: 'owner_id', max: 10, ms: 86400e3, msg: 'Tu as créé beaucoup de groupes aujourd’hui. Réessaie demain.' },
 };
 async function throttle(ctx, user, kind) {
   if (ctx.config.rateLimit === false || user?.is_admin || user?.isAdmin || user?.is_bot) return;

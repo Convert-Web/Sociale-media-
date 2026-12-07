@@ -3,7 +3,7 @@
 import { api, enc } from '../api.js';
 import { store } from '../store.js';
 import { navigate } from '../router.js';
-import { h, icon, avatar, toast, debounce, copyWithToast } from '../dom.js';
+import { h, icon, avatar, groupAvatar, toast, debounce, copyWithToast } from '../dom.js';
 import { openSheet, closeSheet } from './sheet.js';
 import { needLogin, toggleRepost, postPath } from './actions.js';
 import { reportDialog } from './report.js';
@@ -71,30 +71,37 @@ export function openShare(post, { onShared, onOptions, onNotInterested } = {}) {
   const title = `${post.author.displayName} sur AURUM`;
   const text = post.body ? post.body.slice(0, 120) : title;
 
-  // 1. Envoyer en message
+  // 1. Envoyer en message (à des personnes, ou dans des groupes)
   const picked = new Set();
   const pickedUsers = new Map(); // personnes choisies : restent visibles pendant une recherche
+  const pickedGroups = new Map(); // groupes choisis (identifiant → groupe)
+  let groups = []; // groupes proposés (les plus récents ; « Tout le monde » en dernier)
   const people = h('div', { class: 'share-people' });
   const msg = h('input', { class: 'input', type: 'text', maxlength: 500, placeholder: 'Ajoute un message…' });
   const sendBtn = h('button', { type: 'button', class: 'btn btn-primary', disabled: true }, 'Envoyer');
   const sendRow = h('div', { class: 'share-send', hidden: true }, msg, sendBtn);
   const paintPick = () => {
-    for (const el of people.children) el.classList.toggle('on', picked.has(el.dataset.u));
-    sendRow.hidden = !picked.size;
-    sendBtn.disabled = !picked.size;
-    sendBtn.textContent = picked.size > 1 ? `Envoyer (${picked.size})` : 'Envoyer';
+    for (const el of people.children) el.classList.toggle('on', el.dataset.g ? pickedGroups.has(Number(el.dataset.g)) : picked.has(el.dataset.u));
+    const n = picked.size + pickedGroups.size;
+    sendRow.hidden = !n;
+    sendBtn.disabled = !n;
+    sendBtn.textContent = n > 1 ? `Envoyer (${n})` : 'Envoyer';
   };
   const person = (u) =>
     h('button', { type: 'button', class: 'share-person', dataset: { u: u.username }, onclick: () => { if (picked.has(u.username)) picked.delete(u.username); else { picked.add(u.username); pickedUsers.set(u.username, u); } paintPick(); } },
       h('span', { class: 'share-avatar' }, avatar(u, 'lg'), h('span', { class: 'share-check' }, icon('check', 'icon-xs'))), h('small', null, u.displayName));
+  const groupBtn = (g) =>
+    h('button', { type: 'button', class: 'share-person', dataset: { g: String(g.id) }, onclick: () => { if (pickedGroups.has(g.id)) pickedGroups.delete(g.id); else pickedGroups.set(g.id, g); paintPick(); } },
+      h('span', { class: 'share-avatar' }, groupAvatar(g, 'lg'), h('span', { class: 'share-check' }, icon('check', 'icon-xs'))), h('small', null, g.name));
   sendBtn.addEventListener('click', async () => {
     sendBtn.disabled = true;
     try {
-      const r = await api.post('/api/share/dm', { postId: post.id, usernames: [...picked], body: msg.value.trim() });
-      if (r.sent.length) {
-        post.shareCount = (post.shareCount || 0) + r.sent.length;
+      const r = await api.post('/api/share/dm', { postId: post.id, usernames: [...picked], groupIds: [...pickedGroups.keys()], body: msg.value.trim() });
+      const n = r.sent.length + (r.groups?.length || 0);
+      if (n) {
+        post.shareCount = (post.shareCount || 0) + n;
         onShared?.(post);
-        toast(r.sent.length > 1 ? `Envoyée à ${r.sent.length} personnes` : 'Envoyée');
+        toast(n === 1 ? 'Envoyée' : !r.groups?.length ? `Envoyée à ${n} personnes` : `Envoyée (${n} conversations)`);
       }
       if (r.errors.length) toast(r.errors[0].error, 'error');
       closeSheet();
@@ -111,23 +118,29 @@ export function openShare(post, { onShared, onOptions, onNotInterested } = {}) {
       const r = await api.get(`/api/search/suggest?q=${enc(q)}`);
       if (search.value.trim() !== q) return;
       const found = r.users.filter((u) => !u.me);
-      showPeople(found, found.length ? null : `Aucun compte trouvé pour « ${q} ».`);
+      const low = q.toLowerCase();
+      const gfound = groups.filter((g) => g.name.toLowerCase().includes(low));
+      showPeople(found, found.length || gfound.length ? null : `Aucun compte trouvé pour « ${q} ».`, gfound);
     } catch {
       /* recherche indisponible */
     }
   }, 220));
-  // Personnes choisies d'abord (même si elles ne sont pas dans les résultats), puis la liste
-  function showPeople(users, empty) {
+  // Personnes et groupes choisis d'abord (même s'ils ne sont pas dans les résultats), puis la liste
+  // (groupes récents, puis personnes)
+  function showPeople(users, empty, shownGroups = groups) {
     const names = new Set(users.map((u) => u.username));
     const keep = [...picked].filter((n) => !names.has(n)).map((n) => pickedUsers.get(n)).filter(Boolean);
-    people.replaceChildren(...keep.map(person), ...users.map(person));
+    const gids = new Set(shownGroups.map((g) => g.id));
+    const keepGroups = [...pickedGroups.values()].filter((g) => !gids.has(g.id));
+    people.replaceChildren(...keepGroups.map(groupBtn), ...keep.map(person), ...shownGroups.map(groupBtn), ...users.map(person));
     if (empty) people.append(h('p', { class: 'muted small share-empty' }, empty));
     paintPick();
   }
   async function loadTargets() {
     try {
       const r = await api.get('/api/share/targets');
-      showPeople(r.users, r.users.length ? null : 'Recherche un compte pour lui envoyer cette publication.');
+      groups = r.groups || [];
+      showPeople(r.users, r.users.length || groups.length ? null : 'Recherche un compte pour lui envoyer cette publication.');
     } catch {
       people.replaceChildren();
     }

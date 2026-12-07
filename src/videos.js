@@ -15,10 +15,13 @@ const RESPONSE_CAP = 3 * CHUNK; // 3 Mo par réponse au plus (limite de Vercel :
 const PER_DAY = 30; // vidéos envoyées par compte et par 24 h
 const MAX_OPEN = 4; // envois en cours en même temps, par compte
 const PENDING_VIDEOS = 3; // place qu'un compte peut occuper sans rien publier : 3 vidéos de poids maximal
-// Vidéo (alias a) pas encore utilisée : ni publiée, ni en story, ni envoyée en message
+// Vidéo (alias a) pas encore utilisée : ni publiée, ni en story, ni envoyée en message (privé ou groupe)
 const unused = (a) => `${a}.id NOT IN (SELECT video_id FROM posts WHERE video_id IS NOT NULL)
   AND ${a}.id NOT IN (SELECT video_id FROM stories WHERE video_id IS NOT NULL)
-  AND ${a}.id NOT IN (SELECT video_id FROM messages WHERE video_id IS NOT NULL)`;
+  AND ${a}.id NOT IN (SELECT video_id FROM messages WHERE video_id IS NOT NULL)
+  AND ${a}.id NOT IN (SELECT video_id FROM chat_messages WHERE video_id IS NOT NULL)`;
+// Vidéo (alias a) envoyée en message privé ou dans un groupe : jamais servie par l'adresse publique
+const IN_MESSAGE = (a) => `(EXISTS(SELECT 1 FROM messages WHERE video_id = ${a}.id) OR EXISTS(SELECT 1 FROM chat_messages WHERE video_id = ${a}.id))`;
 const TYPES = { 'video/mp4': 'mp4', 'video/quicktime': 'mp4', 'video/webm': 'webm' };
 
 const newId = () => crypto.randomBytes(16).toString('hex');
@@ -48,9 +51,7 @@ async function cleanup(ctx) {
     `SELECT id, poster FROM videos
      WHERE (complete = 0 AND created_at < ?)
         OR (complete = 0 AND created_at < ? AND NOT EXISTS (SELECT 1 FROM video_chunks c WHERE c.video_id = videos.id))
-        OR (complete = 1 AND created_at < ? AND id NOT IN (SELECT video_id FROM posts WHERE video_id IS NOT NULL)
-            AND id NOT IN (SELECT video_id FROM stories WHERE video_id IS NOT NULL)
-            AND id NOT IN (SELECT video_id FROM messages WHERE video_id IS NOT NULL))
+        OR (complete = 1 AND created_at < ? AND ${unused('videos')})
      LIMIT 50`,
     now - 6 * 3600 * 1000, now - 30 * 60 * 1000, now - 24 * 3600 * 1000,
   );
@@ -159,7 +160,7 @@ function videoHandler(ctx) {
   async function sendChunk(id, idx, req, res, next) {
     const v = await ctx.db.get(
       `SELECT v.chunks, v.size, p.created_at AS posted_at, s.expires_at AS story_expires,
-              EXISTS(SELECT 1 FROM messages WHERE video_id = v.id) AS dm
+              ${IN_MESSAGE('v')} AS dm
        FROM videos v LEFT JOIN posts p ON p.video_id = v.id LEFT JOIN stories s ON s.video_id = v.id
        WHERE v.id = ? AND v.complete = 1`,
       id,
@@ -199,7 +200,7 @@ function videoHandler(ctx) {
     const m = /^\/([a-f0-9]{32})\.(mp4|webm)$/.exec(req.path);
     if (!m) return next();
     const v = await ctx.db.get(
-      `SELECT v.mime, v.size, p.created_at AS posted_at, s.expires_at AS story_expires, EXISTS(SELECT 1 FROM messages WHERE video_id = v.id) AS dm
+      `SELECT v.mime, v.size, p.created_at AS posted_at, s.expires_at AS story_expires, ${IN_MESSAGE('v')} AS dm
        FROM videos v LEFT JOIN posts p ON p.video_id = v.id LEFT JOIN stories s ON s.video_id = v.id WHERE v.id = ? AND v.complete = 1`,
       m[1],
     );
@@ -222,21 +223,34 @@ function videoHandler(ctx) {
 }
 
 // Vidéos des messages privés (et leur image d'aperçu) : servies seulement à l'expéditeur et au
-// destinataire, ou à l'administration si le message a été signalé. Jamais gardées par le réseau
-// de Vercel ; le navigateur les garde un jour, pour ce compte seulement.
+// destinataire (dans un groupe : à ses membres arrivés avant le message), ou à l'administration si le
+// message a été signalé. Jamais gardées par le réseau de Vercel ; le navigateur les garde un jour,
+// pour ce compte seulement.
 const dmVideoUrl = (id, ext) => `/media/dm/${id}.${ext}`;
 const dmPosterUrl = (id) => `/media/dm/${id}.jpg`;
 function dmVideoHandler(ctx) {
-  // Photo envoyée en message (/media/dm/m/<message>.<ext>) : mêmes règles que les vidéos
-  async function sendImage(messageId, req, res, next) {
-    const msg = await ctx.db.get('SELECT id, sender_id, recipient_id, image FROM messages WHERE id = ? AND image IS NOT NULL AND deleted_at IS NULL', messageId);
-    if (!msg) return next();
-    const party = msg.sender_id === req.user.id || msg.recipient_id === req.user.id;
-    const reported = !party && req.user.is_admin && (await ctx.db.get(
-      "SELECT 1 FROM reports WHERE target_type = 'message' AND target_id = ? AND resolved_at IS NULL LIMIT 1",
-      msg.id,
-    ));
-    if (!party && !reported) return next();
+  // Membre d'un groupe qui voit ce message (arrivé avant lui, pas exclu, pas caché par un blocage)
+  const MEMBER_SEES = `EXISTS (SELECT 1 FROM chat_members gm WHERE gm.group_id = c.group_id AND gm.user_id = ? AND gm.role != 'out' AND gm.since_id < c.id)
+    AND c.sender_id NOT IN (SELECT blocked_id FROM blocks WHERE blocker_id = ? UNION SELECT blocker_id FROM blocks WHERE blocked_id = ?)`;
+
+  // Photo envoyée en message (/media/dm/m/<message>.<ext>) ou dans un groupe (/media/dm/g/<message>.<ext>) :
+  // mêmes règles que les vidéos
+  async function sendImage(messageId, group, req, res, next) {
+    let msg;
+    let allowed;
+    if (group) {
+      msg = await ctx.db.get('SELECT id, image FROM chat_messages WHERE id = ? AND image IS NOT NULL AND deleted_at IS NULL', messageId);
+      if (!msg) return next();
+      const me = req.user.id;
+      allowed = Boolean(await ctx.db.get(`SELECT 1 FROM chat_messages c WHERE c.id = ? AND ${MEMBER_SEES}`, msg.id, me, me, me))
+        || (req.user.is_admin && (await ctx.db.get("SELECT 1 FROM reports WHERE target_type = 'groupmsg' AND target_id = ? AND resolved_at IS NULL LIMIT 1", msg.id)));
+    } else {
+      msg = await ctx.db.get('SELECT id, sender_id, recipient_id, image FROM messages WHERE id = ? AND image IS NOT NULL AND deleted_at IS NULL', messageId);
+      if (!msg) return next();
+      allowed = msg.sender_id === req.user.id || msg.recipient_id === req.user.id
+        || (req.user.is_admin && (await ctx.db.get("SELECT 1 FROM reports WHERE target_type = 'message' AND target_id = ? AND resolved_at IS NULL LIMIT 1", msg.id)));
+    }
+    if (!allowed) return next();
     const pm = /^\/media\/([a-f0-9]{32})\.(jpg|png|gif|webp)$/.exec(msg.image);
     const row = pm && (await ctx.db.get('SELECT mime, data FROM media WHERE id = ?', pm[1]));
     if (!row) return next();
@@ -254,19 +268,24 @@ function dmVideoHandler(ctx) {
 
   return async (req, res, next) => {
     if (req.method !== 'GET' && req.method !== 'HEAD') return next();
-    const mi = /^\/m\/(\d{1,12})\.(jpg|png|gif|webp)$/.exec(req.path);
-    if (mi && req.user) return sendImage(Number(mi[1]), req, res, next);
+    const mi = /^\/(m|g)\/(\d{1,12})\.(jpg|png|gif|webp)$/.exec(req.path);
+    if (mi && req.user) return sendImage(Number(mi[2]), mi[1] === 'g', req, res, next);
     const m = /^\/([a-f0-9]{32})\.(mp4|webm|jpg)$/.exec(req.path);
     if (!m || !req.user) return next();
     const v = await ctx.db.get('SELECT id, mime, size, poster FROM videos WHERE id = ? AND complete = 1', m[1]);
     if (!v) return next();
-    // Une des deux personnes d'une conversation où la vidéo a été envoyée, ou l'administration si
-    // l'un de ces messages fait l'objet d'un signalement encore ouvert
-    const party = await ctx.db.get('SELECT 1 FROM messages WHERE video_id = ? AND (sender_id = ? OR recipient_id = ?) LIMIT 1', v.id, req.user.id, req.user.id);
+    // Une des deux personnes d'une conversation où la vidéo a été envoyée, un membre du groupe où
+    // elle l'a été, ou l'administration si l'un de ces messages fait l'objet d'un signalement ouvert
+    const me = req.user.id;
+    const party = (await ctx.db.get('SELECT 1 FROM messages WHERE video_id = ? AND (sender_id = ? OR recipient_id = ?) LIMIT 1', v.id, me, me))
+      || (await ctx.db.get(`SELECT 1 FROM chat_messages c WHERE c.video_id = ? AND c.deleted_at IS NULL AND ${MEMBER_SEES} LIMIT 1`, v.id, me, me, me));
     const reported = !party && req.user.is_admin && (await ctx.db.get(
       `SELECT 1 FROM reports r JOIN messages msg ON msg.id = r.target_id
-       WHERE r.target_type = 'message' AND r.resolved_at IS NULL AND msg.video_id = ? LIMIT 1`,
-      v.id,
+       WHERE r.target_type = 'message' AND r.resolved_at IS NULL AND msg.video_id = ?
+       UNION ALL
+       SELECT 1 FROM reports r JOIN chat_messages c ON c.id = r.target_id
+       WHERE r.target_type = 'groupmsg' AND r.resolved_at IS NULL AND c.video_id = ? LIMIT 1`,
+      v.id, v.id,
     ));
     if (!party && !reported) return next();
     res.setHeader('Cache-Control', 'private, max-age=86400');

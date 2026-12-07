@@ -6,7 +6,7 @@
 //   les photos et vidéos ensuite, en priorité basse ;
 // - rien quand l'application est en arrière-plan ou que l'on ne s'en sert plus depuis 3 minutes ;
 // - une action (abonnement, message, publication…) fait oublier ce qu'elle rend périmé ;
-// - conversations lues d'avance sans être marquées comme lues (le « Vu » reste exact) ;
+// - conversations et groupes lus d'avance sans être marqués comme lus (le « Vu » reste exact) ;
 // - réseau lent (3G, 2G) ou mode « économie de données » : seulement les textes.
 import { configureKeep, preload, keptAge, keptData, forget, keyOf, enc } from './api.js';
 import { store } from './store.js';
@@ -40,15 +40,16 @@ const ttlOf = (key) => KEEP.find(([re]) => re.test(key))?.[1] || 0;
 // Sans effet sur ce qui est gardé : vues, durée regardée, partage compté, cœur sur un commentaire,
 // envoi de vidéo ou de photo (morceaux), « écrit… », traductions, erreurs, mesure d'audience,
 // LIVE en cours
-const QUIET = /^\/api\/(posts\/\d+\/(view|watch|share)$|comments\/\d+\/like$|client-errors$|translate$|push\/|conversations\/[^/]+\/typing$|a$|videos(\/|$)|media$|me\/lang$|live\/\d+\/(join|leave|like|comment|event|offer|answer)$)/;
+const QUIET = /^\/api\/(posts\/\d+\/(view|watch|share)$|comments\/\d+\/like$|client-errors$|translate$|push\/|conversations\/[^/]+\/typing$|groups\/\d+\/typing$|a$|videos(\/|$)|media$|me\/lang$|live\/\d+\/(join|leave|like|comment|event|offer|answer)$)/;
 // Une seule publication (cœur, favori, republication, commentaire, épingle, « pas intéressé »)
 const ON_POST = /^\/api\/posts\/(\d+)\/(like|favorite|repost|comments|not-interested|pin)$/;
-// Messages : envoi, lecture, réaction, retrait, partage
-const ON_DM = /^\/api\/(conversations\/[^/]+(\/read)?|messages\/\d+(\/react)?|share\/dm)$/;
+// Messages et groupes : envoi, lecture, réaction, retrait, partage ; groupe créé, modifié, quitté,
+// membres, admins, sourdine
+const ON_DM = /^\/api\/(conversations\/[^/]+(\/read)?|messages\/\d+(\/react)?|share\/dm|groups(\/\d+(\/(read|mute|leave|members(\/\d+)?|admins\/\d+|messages\/\d+(\/react)?))?)?)$/;
 const ON_NOTIF = /^\/api\/notifications\/read$/;
 const ON_STORY = /^\/api\/stories\/\d+\/(view|like)$/;
 
-const isDm = (key) => key.startsWith('/api/conversations');
+const isDm = (key) => key.startsWith('/api/conversations') || key.startsWith('/api/groups/');
 const isNotif = (key) => key.startsWith('/api/notifications');
 
 function onWrite(_method, url) {
@@ -151,11 +152,15 @@ function storiesMedia(d) {
   });
 }
 
-// Liste des conversations : les 6 plus récentes sont lues d'avance (sans être marquées comme lues),
-// en premier
+// Liste des conversations : les 6 plus récentes (groupes compris) sont lues d'avance (sans être
+// marquées comme lues), en premier
 function convMedia(d) {
   images(d);
-  enqueue((d?.conversations || []).slice(0, 6).map((c) => threadItem(c.user.username)), true);
+  const recent = [
+    ...(d?.groups || []).map((g) => ({ at: g.lastMessage?.createdAt || 0, item: () => groupItem(g.id) })),
+    ...(d?.conversations || []).map((c) => ({ at: c.lastMessage?.createdAt || 0, item: () => threadItem(c.user.username) })),
+  ].sort((a, b) => b.at - a.at);
+  enqueue(recent.slice(0, 6).map((x) => x.item()), true);
 }
 
 // Conversation : photos, aperçus des vidéos, publications et stories partagées ; la dernière
@@ -177,6 +182,10 @@ function item(url, every, after = images, key = keyOf(url)) {
 function threadItem(username) {
   const u = enc(username);
   return { url: `/api/conversations/${u}?peek=1`, key: `/api/conversations/${u}`, every: MIN, ttl: 2 * MIN, after: threadMedia };
+}
+// Groupe lu d'avance : rangé sous l'adresse normale, lu par groups.js (keptGroup)
+function groupItem(id) {
+  return { url: `/api/groups/${id}?peek=1`, key: `/api/groups/${id}`, every: MIN, ttl: 2 * MIN, after: threadMedia };
 }
 
 function plan() {
@@ -357,3 +366,5 @@ export function startPrefetch(confirmed) {
 
 // Conversation lue d'avance (messages.js), null sinon
 export const keptThread = (username) => keptData(`/api/conversations/${enc(username)}`);
+// Groupe lu d'avance (groups.js), null sinon
+export const keptGroup = (id) => keptData(`/api/groups/${id}`);

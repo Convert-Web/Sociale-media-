@@ -5,6 +5,7 @@ const { fail, text, intParam } = require('../http');
 const { deletePost, deleteUser, deleteComment } = require('../accounts');
 const { deleteUploads } = require('../uploads');
 const V = require('../videos');
+const G = require('../groups');
 
 const REASONS = {
   spam: 'Spam ou arnaque',
@@ -19,7 +20,7 @@ const REASONS = {
   // Signalements du filtre automatique (reporter_id = 0)
   auto: 'Filtre automatique',
 };
-const TYPES = ['post', 'user', 'comment', 'message', 'live'];
+const TYPES = ['post', 'user', 'comment', 'message', 'groupmsg', 'live'];
 
 module.exports = function moderationRoutes(ctx) {
   const r = express.Router();
@@ -30,6 +31,14 @@ module.exports = function moderationRoutes(ctx) {
     if (type === 'comment') return db.get('SELECT id FROM comments WHERE id = ?', id);
     // Message privé : seul son destinataire peut le signaler
     if (type === 'message') return db.get('SELECT id FROM messages WHERE id = ? AND recipient_id = ?', id, user.id);
+    // Message de groupe : un membre qui le voit (pas le sien)
+    if (type === 'groupmsg') {
+      return db.get(
+        `SELECT c.id FROM chat_messages c JOIN chat_members gm ON gm.group_id = c.group_id AND gm.user_id = ? AND gm.role != 'out'
+         WHERE c.id = ? AND c.sender_id IS NOT NULL AND c.sender_id != ? AND c.id > gm.since_id AND c.deleted_at IS NULL`,
+        user.id, id, user.id,
+      );
+    }
     if (type === 'live') return db.get('SELECT id FROM lives WHERE id = ?', id);
     return db.get('SELECT id FROM users WHERE id = ? AND is_bot = 0', id);
   };
@@ -102,6 +111,17 @@ module.exports = function moderationRoutes(ctx) {
         // Photo signalée : même adresse réservée que pour les deux personnes de la conversation
         const photo = m?.photo ? `/media/dm/m/${m.id}.${String(m.photo).split('.').pop()}` : null;
         if (m) target = { id: m.id, text: m.body || (video ? 'Vidéo envoyée en message' : photo ? 'Photo envoyée en message' : ''), image: photo || (m?.video_id && m.poster ? V.dmPosterUrl(m.video_id) : null), author: m.username, authorName: m.display_name, link: video || photo, to: m.to_username, toName: m.to_name };
+      } else if (row.target_type === 'groupmsg') {
+        // Message de groupe : seul le message signalé est montré, avec le nom du groupe
+        const m = await db.get(
+          `SELECT c.id, c.body, c.video_id, c.image AS photo, c.deleted_at, v.mime, v.poster, s.username, s.display_name, g.name AS group_name, g.emoji AS group_emoji
+           FROM chat_messages c JOIN users s ON s.id = c.sender_id JOIN chat_groups g ON g.id = c.group_id
+           LEFT JOIN videos v ON v.id = c.video_id WHERE c.id = ?`,
+          row.target_id,
+        );
+        const video = m?.video_id ? V.dmVideoUrl(m.video_id, V.TYPES[m.mime] || 'mp4') : null;
+        const photo = m?.photo ? G.groupImageUrl(m.id, m.photo) : null;
+        if (m && !m.deleted_at) target = { id: m.id, text: m.body || (video ? 'Vidéo envoyée dans le groupe' : photo ? 'Photo envoyée dans le groupe' : ''), image: photo || (m.video_id && m.poster ? V.dmPosterUrl(m.video_id) : null), author: m.username, authorName: m.display_name, link: video || photo, group: `${m.group_emoji} ${m.group_name}` };
       } else if (row.target_type === 'live') {
         const l = await db.get('SELECT l.id, l.title, l.ended_at, u.username, u.display_name FROM lives l JOIN users u ON u.id = l.user_id WHERE l.id = ?', row.target_id);
         if (l) target = { id: l.id, text: l.title || 'LIVE', author: l.username, authorName: l.display_name, link: l.ended_at ? `/@${l.username}` : `/live/${l.username}` };
@@ -144,6 +164,10 @@ module.exports = function moderationRoutes(ctx) {
         await db.run('DELETE FROM messages WHERE id = ?', report.target_id);
         if (msg?.video_id) await V.removeVideo(ctx, msg.video_id);
         if (msg?.image) await deleteUploads(ctx, [msg.image]);
+      } else if (report.target_type === 'groupmsg') {
+        // Message de groupe : retiré (il reste « Message retiré par un admin » dans le groupe)
+        const msg = await db.get('SELECT * FROM chat_messages WHERE id = ?', report.target_id);
+        if (msg && !msg.deleted_at) await G.wipeMessage(ctx, msg, req.user.id);
       } else if (report.target_type === 'live') {
         await db.run('UPDATE lives SET ended_at = COALESCE(ended_at, ?) WHERE id = ?', Date.now(), report.target_id);
       } else {

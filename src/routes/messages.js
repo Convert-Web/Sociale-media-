@@ -13,49 +13,16 @@ const V = require('../videos');
 const { deleteUpload } = require('../uploads');
 const { celebrate } = require('../flames');
 
-const HIDDEN = 'Message masqué : contenu potentiellement offensant';
-// Réactions possibles à un message (une par personne)
-const REACTIONS = ['❤️', '😂', '😮', '😢', '😡', '👍', '🔥', '🙏'];
+const { HIDDEN, REACTIONS, placeholders, postPreviews, videoInfos } = require('../chat');
+const G = require('../groups');
 // Photo envoyée en message : servie aux deux personnes seulement (/media/dm/m/…)
 const dmImageUrl = (messageId, path) => `/media/dm/m/${messageId}.${String(path).split('.').pop()}`;
-const placeholders = (list) => list.map(() => '?').join(',');
 
 module.exports = function messageRoutes(ctx) {
   const r = express.Router();
   const { db } = ctx;
   r.use(['/conversations', '/counters', '/stream', '/share', '/messages'], requireAuth);
   r.use('/stories/:id/reply', requireAuth);
-
-  // Aperçus des vidéos partagées dans une liste de messages
-  async function previews(rows, viewer) {
-    const ids = [...new Set(rows.map((m) => m.post_id).filter(Boolean))];
-    const map = new Map();
-    for (const id of ids) {
-      const p = await getPost(ctx, id, viewer, { admin: false });
-      map.set(id, p ? { id: p.id, kind: p.kind, image: p.video?.poster || p.images[0] || null, body: p.body.slice(0, 80), author: { username: p.author.username, displayName: p.author.displayName, avatar: p.author.avatar } } : { id, unavailable: true });
-    }
-    return map;
-  }
-
-  // Vidéos envoyées en message : adresses réservées aux deux personnes (/media/dm)
-  async function videoInfos(rows) {
-    const ids = [...new Set(rows.map((m) => m.video_id).filter(Boolean))];
-    const map = new Map();
-    if (!ids.length) return map;
-    const list = await db.all(`SELECT id, mime, width, height, duration, size, poster FROM videos WHERE complete = 1 AND id IN (${ids.map(() => '?').join(',')})`, ...ids);
-    for (const v of list) {
-      map.set(v.id, {
-        id: v.id,
-        url: V.dmVideoUrl(v.id, V.TYPES[v.mime] || 'mp4'),
-        poster: v.poster ? V.dmPosterUrl(v.id) : null,
-        width: v.width,
-        height: v.height,
-        duration: v.duration,
-        size: v.size,
-      });
-    }
-    return map;
-  }
 
   // Stories auxquelles des messages répondent : miniature tant que la story est en ligne
   async function storyInfos(rows) {
@@ -123,8 +90,8 @@ module.exports = function messageRoutes(ctx) {
   // Messages prêts à envoyer à l'application (aperçus, vidéos, stories, citations, réactions)
   async function hydrate(rows, viewer) {
     const extra = {
-      posts: await previews(rows, viewer),
-      videos: await videoInfos(rows),
+      posts: await postPreviews(ctx, rows, viewer),
+      videos: await videoInfos(ctx, rows),
       stories: await storyInfos(rows),
       quotes: await quotes(rows, viewer.id),
       reactions: await reactionsFor(rows),
@@ -233,6 +200,8 @@ module.exports = function messageRoutes(ctx) {
     const online = await onlineSet(ctx, rows.map((row) => row.user_id));
     const streaks = await streaksFor(ctx, me, rows.map((row) => row.user_id));
     res.json({
+      // Groupes (le groupe « Tout le monde » d'abord), puis les conversations privées
+      groups: await G.groupList(ctx, req.user),
       conversations: rows.map((row) => ({
         user: { ...authorOf(row), online: online.has(row.user_id) },
         streak: streaks.get(row.user_id) || null,
@@ -465,14 +434,16 @@ module.exports = function messageRoutes(ctx) {
     res.status(201).json({ message, streak, celebration, to: authorOf({ ...other, user_id: other.id }) });
   });
 
-  // Partager une vidéo en message à plusieurs personnes
+  // Partager une vidéo en message à plusieurs personnes, et dans des groupes
   r.post('/share/dm', async (req, res) => {
     const p = await getPost(ctx, intParam(req.body?.postId), req.user, { admin: false });
     if (!p) fail(404, 'Cette vidéo n’est pas disponible.');
     const names = Array.isArray(req.body?.usernames) ? [...new Set(req.body.usernames.map(String))].slice(0, 20) : [];
-    if (!names.length) fail(400, 'Choisis au moins une personne.');
+    const groupIds = Array.isArray(req.body?.groupIds) ? [...new Set(req.body.groupIds.map(intParam).filter(Boolean))].slice(0, 10) : [];
+    if (!names.length && !groupIds.length) fail(400, 'Choisis au moins une personne.');
     const body = text(req.body?.body, { field: 'Message', max: 500 });
     const sent = [];
+    const groups = [];
     const errors = [];
     for (const name of names) {
       try {
@@ -483,8 +454,18 @@ module.exports = function messageRoutes(ctx) {
         errors.push({ username: name, error: err.message });
       }
     }
-    if (sent.length) await db.run('UPDATE posts SET share_count = share_count + ? WHERE id = ?', sent.length, p.id);
-    res.json({ sent, errors });
+    for (const id of groupIds) {
+      try {
+        const place = await G.place(ctx, id, req.user);
+        if (!place?.member) fail(404, 'Tu ne fais plus partie de ce groupe.');
+        await G.send(ctx, req.user, place, { body, postId: p.id });
+        groups.push(id);
+      } catch (err) {
+        errors.push({ groupId: id, error: err.message });
+      }
+    }
+    if (sent.length + groups.length) await db.run('UPDATE posts SET share_count = share_count + ? WHERE id = ?', sent.length + groups.length, p.id);
+    res.json({ sent, groups, errors });
   });
 
   // Destinataires proposés dans la feuille de partage : conversations récentes, puis amis
@@ -501,17 +482,22 @@ module.exports = function messageRoutes(ctx) {
        GROUP BY u.id ORDER BY at DESC LIMIT 24`,
       me, me, me, me, me, me, me,
     );
-    res.json({ users: rows.map((row) => authorOf(row)) });
+    // Groupes, du plus actif au moins actif (le groupe « Tout le monde » en dernier)
+    const groups = (await G.groupList(ctx, req.user))
+      .sort((a, b) => a.everyone - b.everyone || (b.lastMessage?.createdAt || b.createdAt) - (a.lastMessage?.createdAt || a.createdAt))
+      .slice(0, 12)
+      .map((g) => ({ id: g.id, name: g.name, emoji: g.emoji, everyone: g.everyone, memberCount: g.memberCount }));
+    res.json({ users: rows.map((row) => authorOf(row)), groups });
   });
 
-  // Compteurs ; avec les repères n et m (dernière notification et dernier message déjà vus par
-  // l'application), ce qui vient d'arriver, pour la bannière et le son dans l'application
+  // Compteurs ; avec les repères n, m et g (dernière notification, dernier message privé et dernier
+  // message de groupe déjà vus par l'application), ce qui vient d'arriver, pour la bannière et le son
   r.get('/counters', async (req, res) => {
     await touchPresence(ctx, req.user.id);
     const c = await counters(ctx, req.user.id);
     if (req.query.n === undefined && req.query.m === undefined) return res.json(c);
     const since = (v) => (v === undefined || v === '' ? null : Math.max(0, Number.parseInt(v, 10) || 0));
-    res.json({ ...c, fresh: await freshSince(ctx, req.user.id, { n: since(req.query.n), m: since(req.query.m) }) });
+    res.json({ ...c, fresh: await freshSince(ctx, req.user.id, { n: since(req.query.n), m: since(req.query.m), g: since(req.query.g) }) });
   });
 
   // Flux temps réel (Server-Sent Events)

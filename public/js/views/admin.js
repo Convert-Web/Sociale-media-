@@ -66,20 +66,21 @@ async function overview() {
 async function reports() {
   const { reports: list } = await api.get('/api/admin/reports');
   if (!list.length) return emptyState('shield', 'Aucun signalement ouvert', 'Tout est calme.');
-  const KIND = { user: 'Compte', post: 'Publication', comment: 'Commentaire', live: 'LIVE', message: 'Message' };
+  const KIND = { user: 'Compte', post: 'Publication', comment: 'Commentaire', live: 'LIVE', message: 'Message', groupmsg: 'Message de groupe' };
   const REMOVE = {
     user: ['Suspendre ce compte ?', 'Le compte ne pourra plus se connecter et disparaîtra du site.', 'Suspendre', 'Compte suspendu'],
     live: ['Arrêter ce LIVE ?', 'Le direct sera coupé pour tous les spectateurs.', 'Arrêter', 'LIVE arrêté'],
     post: ['Supprimer cette publication ?', 'Elle sera supprimée définitivement, pour tout le monde.', 'Supprimer', 'Publication supprimée'],
     comment: ['Supprimer ce commentaire ?', 'Il sera supprimé définitivement.', 'Supprimer', 'Commentaire supprimé'],
     message: ['Supprimer ce message ?', 'Il disparaîtra de la conversation.', 'Supprimer', 'Message supprimé'],
+    groupmsg: ['Retirer ce message ?', 'Le groupe verra « Message retiré par un admin » à sa place.', 'Retirer', 'Message retiré'],
   };
   const host = h('div', { class: 'reports' });
   const paintEmpty = () => !host.querySelector('.report') && host.replaceChildren(emptyState('shield', 'Aucun signalement ouvert', 'Tout est calme.'));
   host.append(...list.map((r) => {
     const who = r.automatic ? 'Signalé automatiquement' : r.reporters?.length > 1 ? `Signalé par @${r.reporters.slice(0, 3).join(', @')}${r.reporters.length > 3 ? '…' : ''}` : `Signalé par @${r.reporter || '?'}`;
     const t = r.target;
-    const title = t ? `${KIND[r.type] || 'Contenu'} · ${t.authorName} (@${t.author})${r.type === 'message' && t.toName ? ` → ${t.toName} (@${t.to})` : ''}` : null;
+    const title = t ? `${KIND[r.type] || 'Contenu'} · ${t.authorName} (@${t.author})${r.type === 'message' && t.toName ? ` → ${t.toName} (@${t.to})` : ''}${r.type === 'groupmsg' && t.group ? ` · ${t.group}` : ''}` : null;
     const box = h('div', { class: 'report', dataset: { target: `${r.type}:${t?.id ?? r.id}` } },
       h('div', { class: 'report-head' }, h('b', null, (r.reasons?.length ? r.reasons : [r.reason]).join(' · ')), h('small', null, `${who} · ${timeAgo(r.createdAt)}${r.total > 1 ? ` · ${r.total} signalements` : ''}`)),
       r.details ? h('p', { class: 'muted' }, r.details) : null,

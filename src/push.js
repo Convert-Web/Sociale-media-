@@ -100,4 +100,56 @@ async function sendPushToAll(ctx, payload, { pref = null, budget = 8000 } = {}) 
   }
 }
 
-module.exports = { vapidKeys, sendPush, sendPushToAll };
+// Une notification par membre (groupes) : texte propre à chacun (payloadFor, qui peut renvoyer null
+// pour ne rien envoyer), seulement pour les membres qui ont au moins un appareil abonné. Douze à la
+// fois, budget de temps limité (hébergement serverless). Les abonnements expirés sont oubliés.
+async function sendPushMany(ctx, userIds, payloadFor, { budget = 6000 } = {}) {
+  try {
+    const ids = [...new Set(userIds.filter(Boolean))];
+    if (!ids.length) return 0;
+    const byUser = new Map();
+    for (let i = 0; i < ids.length; i += 400) {
+      const part = ids.slice(i, i + 400);
+      const rows = await ctx.db.all(`SELECT * FROM push_subscriptions WHERE user_id IN (${part.map(() => '?').join(',')})`, ...part);
+      for (const s of rows) {
+        if (!publicEndpoint(s.endpoint)) continue;
+        if (!byUser.has(s.user_id)) byUser.set(s.user_id, []);
+        byUser.get(s.user_id).push(s);
+      }
+    }
+    if (!byUser.size) return 0;
+    const { publicKey, privateKey } = await vapidKeys(ctx);
+    const send = ctx.pushSender || webpush.sendNotification;
+    const end = Date.now() + budget;
+    const queue = [...byUser.keys()];
+    let delivered = 0;
+    const worker = async () => {
+      while (queue.length && Date.now() < end) {
+        const userId = queue.shift();
+        const payload = await payloadFor(userId);
+        if (!payload) continue;
+        const body = JSON.stringify(payload);
+        for (const s of byUser.get(userId)) {
+          try {
+            await send(
+              { endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } },
+              body,
+              { vapidDetails: { subject: subject(ctx.config), publicKey, privateKey }, TTL: 24 * 3600, urgency: 'high', timeout: 4000, agent: pushAgent },
+            );
+            delivered++;
+          } catch (err) {
+            if (err.statusCode === 404 || err.statusCode === 410) await ctx.db.run('DELETE FROM push_subscriptions WHERE id = ?', s.id).catch(() => {});
+          }
+        }
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(12, queue.length) }, worker));
+    if (queue.length) console.warn(`[push] groupe : ${queue.length} membres non prévenus (temps écoulé)`);
+    return delivered;
+  } catch (err) {
+    console.warn('[push] envoi au groupe :', err.message);
+    return 0;
+  }
+}
+
+module.exports = { vapidKeys, sendPush, sendPushToAll, sendPushMany };

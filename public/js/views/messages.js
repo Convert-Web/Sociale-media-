@@ -1,6 +1,7 @@
 // Messagerie : conversations et discussion en temps réel (« Vu », « écrit… »), vidéos partagées,
 // vidéos filmées ou choisies sur le téléphone (en qualité d'origine), émojis, signalement d'un
 // message, blocage. Flamme 🔥 : les jours où l'on s'envoie des vidéos comptent double.
+// Les groupes (js/views/groups.js) s'affichent dans la même liste et réutilisent les bulles.
 import { api, enc, forget, preload } from '../api.js';
 import { keptThread } from '../prefetch.js';
 import { store, isPolling, fastPoll } from '../store.js';
@@ -10,22 +11,26 @@ import { translateLink, myLang } from '../components/translate.js';
 import { sensitive } from '../components/sensitive.js';
 import { reportDialog } from '../components/report.js';
 import { openSheet, closeSheet } from '../components/sheet.js';
-import { convRow, streakChip, FLAME_LEVELS, flameLevel, flamesLabel } from './inbox.js';
+import { chatRows, streakChip, FLAME_LEVELS, flameLevel, flamesLabel } from './inbox.js';
+import { groupThread, newGroup } from './groups.js';
 import { playNotifSound } from '../notify.js';
 import { readVideoInfo, uploadVideo, isVideoFile, noSave, clockLabel, saveData } from '../components/video.js';
 import { holdUpload } from '../components/uploads.js';
 import { openUserStories, storiesBar } from '../components/stories.js';
 
 // Réactions possibles (même liste que le serveur)
-const REACTIONS = ['❤️', '😂', '😮', '😢', '😡', '👍', '🔥', '🙏'];
+export const REACTIONS = ['❤️', '😂', '😮', '😢', '😡', '👍', '🔥', '🙏'];
 // Un à trois émojis seuls : affichés en grand, sans bulle
 const EMOJI_ONLY = /^(?:\p{Extended_Pictographic}(?:\uFE0F|\u200D\p{Extended_Pictographic}|\p{Emoji_Modifier})*\s*){1,3}$/u;
 // Extrait d'un message cité (réponse)
 const quoteText = (q) => (q.kind === 'deleted' ? 'Message retiré' : q.kind === 'video' ? '🎥 Vidéo' : q.kind === 'photo' ? '📷 Photo' : q.kind === 'post' ? 'Publication partagée' : q.body);
 
-// Choisir un compte (nouveau message)
-export function pickUser(title, onPick) {
+// Choisir un compte (nouveau message). onGroup : « Nouveau groupe » proposé en tête.
+export function pickUser(title, onPick, { onGroup = null } = {}) {
   const input = h('input', { class: 'input', type: 'search', placeholder: 'Rechercher un compte', autofocus: true });
+  const groupBtn = onGroup
+    ? h('button', { type: 'button', class: 'pick-row pick-new-group', onclick: () => { m.close(); onGroup(); } }, h('span', { class: 'pick-new-ic' }, icon('friends')), h('span', null, h('b', null, 'Nouveau groupe'), h('small', null, 'Discute avec plusieurs personnes à la fois')))
+    : null;
   const list = h('div', { class: 'pick-list' });
   const paint = (users, empty = null, heading = null) =>
     list.replaceChildren(
@@ -55,8 +60,11 @@ export function pickUser(title, onPick) {
   }, 200);
   input.addEventListener('input', search);
   search();
-  const m = modal(title, h('div', { class: 'modal-body form-stack' }, input, list));
+  const m = modal(title, h('div', { class: 'modal-body form-stack' }, groupBtn, input, list));
 }
+
+// « Nouveau message » : un compte, ou un nouveau groupe
+export const newChat = () => pickUser('Nouveau message', (u) => navigate(`/messages/${enc(u.username)}`), { onGroup: newGroup });
 
 // Fenêtre « Votre flamme » : palier, progression, ce qui compte aujourd'hui, record, règles, paliers
 function flameSheet(st, name) {
@@ -135,7 +143,7 @@ function unload(el) {
   el.load();
 }
 // Conversation quittée : ses vidéos cessent de se charger
-function releaseDmVideos() {
+export function releaseDmVideos() {
   dmSeen?.disconnect();
   for (const el of dmWarm.splice(0)) unload(el);
 }
@@ -213,16 +221,22 @@ function reactionsRow(m, meId, act) {
   }, emoji, x.n > 1 ? h('small', null, String(x.n)) : null)));
 }
 
-function bubble(m, meId, other, act = {}) {
+// Bulle d'un message. Groupe (opts.group) : other est l'auteur du message ; opts.showName affiche
+// son prénom au-dessus (premier message d'une série).
+export function bubble(m, meId, other, act = {}, opts = {}) {
   const mine = m.senderId === meId;
   const parts = [];
+  if (opts.showName && !mine) {
+    const hue = (Number(m.senderId) * 47) % 360;
+    parts.push(h('small', { class: 'dm-name', style: { '--h': String(hue) } }, String(other?.displayName || 'Quelqu’un').split(' ')[0]));
+  }
   if (m.deleted) {
-    parts.push(h('div', { class: 'dm-bubble dm-deleted' }, mine ? 'Tu as retiré ce message' : 'Message retiré'));
+    parts.push(h('div', { class: 'dm-bubble dm-deleted' }, mine ? 'Tu as retiré ce message' : m.deletedBy === 'admin' ? 'Message retiré par un admin' : 'Message retiré'));
   } else {
     if (m.story) parts.push(storyChip(m, mine, meId, other));
     if (m.replyTo) {
       const q = m.replyTo;
-      const whoQ = q.senderId === meId ? 'toi' : other.displayName.split(' ')[0];
+      const whoQ = q.senderId === meId ? 'toi' : q.senderName || String(other?.displayName || '').split(' ')[0];
       parts.push(h('button', { type: 'button', class: 'dm-quote', dataset: { q: String(q.id) }, onclick: () => act.jump?.(q.id) }, h('small', null, mine ? `Tu as répondu à ${whoQ}` : `A répondu à ${whoQ}`), h('span', null, quoteText(q))));
     }
     if (m.video) parts.push(videoBubble(m.video));
@@ -245,7 +259,8 @@ function bubble(m, meId, other, act = {}) {
   }
   const more = m.deleted ? null : h('button', { type: 'button', class: 'dm-more', 'aria-label': 'Actions sur le message', onclick: (e) => { e.stopPropagation(); act.menu?.(m); } }, icon('moreH', 'icon-sm'));
   const hint = h('span', { class: 'dm-swipe', 'aria-hidden': 'true' }, icon('undo', 'icon-sm'));
-  const el = h('div', { class: `dm-msg${mine ? ' mine' : ''}${m.deleted ? ' is-deleted' : ''}`, dataset: { id: m.id }, title: clock(m.createdAt) }, hint, mine ? null : avatar(other, 'xs'), h('div', { class: 'dm-stack' }, parts), more);
+  const face = mine ? null : opts.group && other?.username ? h('a', { href: `/@${enc(other.username)}`, class: 'dm-face', 'aria-label': `Profil de ${other.displayName}`, onclick: (e) => e.stopPropagation() }, avatar(other, 'xs')) : avatar(other, 'xs');
+  const el = h('div', { class: `dm-msg${mine ? ' mine' : ''}${m.deleted ? ' is-deleted' : ''}${opts.group ? ' in-group' : ''}`, dataset: { id: m.id }, title: clock(m.createdAt) }, hint, face, h('div', { class: 'dm-stack' }, parts), more);
   el.__msg = m;
   if (!m.deleted) gestures(el, m, act);
   return el;
@@ -320,32 +335,157 @@ function gestures(el, m, act) {
   el.addEventListener('pointercancel', (e) => end(e, true));
 }
 
+// Bulle d'une vidéo ou d'une photo en cours d'envoi : aperçu, pourcentage, reprise en cas d'échec
+function pendingBubble() {
+  const img = h('img', { alt: '', hidden: true });
+  const label = h('b', null, 'Préparation…');
+  const bar = h('i', { class: 'dm-up-bar' });
+  const retry = h('button', { type: 'button', class: 'dm-up-retry', hidden: true }, 'Réessayer');
+  const box = h('div', { class: 'dm-video dm-up', style: { aspectRatio: String(9 / 16) } }, img, h('span', { class: 'dm-up-state' }, label), h('span', { class: 'dm-up-track' }, bar), retry);
+  const el = h('div', { class: 'dm-msg mine dm-pending' }, h('div', { class: 'dm-stack' }, box));
+  return {
+    el,
+    poster(url, ratio) {
+      if (url) {
+        img.src = url;
+        img.hidden = false;
+      }
+      if (ratio) box.style.aspectRatio = String(Math.min(16 / 9, Math.max(9 / 16, ratio)));
+    },
+    state(text, p = null) {
+      box.classList.remove('failed');
+      retry.hidden = true;
+      label.textContent = text;
+      if (p !== null) bar.style.transform = `scaleX(${Math.max(0.02, Math.min(1, p))})`;
+    },
+    failed(text, onRetry) {
+      box.classList.add('failed');
+      label.textContent = text;
+      retry.hidden = false;
+      retry.onclick = (e) => {
+        e.stopPropagation();
+        onRetry();
+      };
+    },
+  };
+}
+
+// Envoi d'une vidéo (qualité d'origine, en morceaux) ou d'une photo dans une discussion (messages
+// privés et groupes). post(champs) envoie le message, done(réponse) l'affiche. Renvoie false si le
+// fichier ne convient pas.
+export function mediaSender({ msgs, toBottom, post, done }) {
+  function sendVideo(file, replyTo = null) {
+    if (!isVideoFile(file)) {
+      toast('Choisis une vidéo.', 'error');
+      return false;
+    }
+    const p = pendingBubble();
+    msgs.append(p.el);
+    toBottom();
+    const memo = {};
+    let info = null;
+    const attempt = async () => {
+      const release = holdUpload(); // pas de mise à jour de l'application pendant l'envoi
+      try {
+        p.state('Préparation…', 0);
+        if (!info) {
+          info = await readVideoInfo(file);
+          p.poster(info.poster ? URL.createObjectURL(info.poster) : null, info.width && info.height ? info.width / info.height : null);
+        }
+        const video = await uploadVideo(file, info, (step, f) => p.state(step === 'prepare' ? 'Préparation…' : `Envoi ${Math.min(99, Math.round((f || 0) * 100))} %`, step === 'prepare' ? 0 : f), memo);
+        p.state('Envoi…', 1);
+        const res = await post({ videoId: video.id, replyTo: replyTo || undefined });
+        p.el.remove();
+        done(res);
+        if (info.url) URL.revokeObjectURL(info.url);
+      } catch (err) {
+        p.failed(err.status === 0 ? 'Connexion perdue' : err.message || 'Envoi impossible', attempt);
+      } finally {
+        release();
+      }
+    };
+    attempt();
+    return true;
+  }
+  function sendPhoto(file, replyTo = null) {
+    if (!String(file.type || '').startsWith('image/') && !/\.(jpe?g|png|webp|gif|heic|heif)$/i.test(file.name || '')) {
+      toast('Choisis une photo.', 'error');
+      return false;
+    }
+    const p = pendingBubble();
+    const local = URL.createObjectURL(file);
+    let ratio = null;
+    const probe = new Image();
+    probe.onload = () => {
+      ratio = probe.naturalWidth && probe.naturalHeight ? probe.naturalWidth / probe.naturalHeight : null;
+      p.poster(local, ratio);
+    };
+    probe.src = local;
+    p.el.classList.add('is-photo');
+    msgs.append(p.el);
+    toBottom();
+    let url = null;
+    const attempt = async () => {
+      try {
+        p.state('Envoi…', 0.15);
+        if (!url) {
+          const fd = new FormData();
+          fd.append('image', await shrinkImage(file, 2048, 0.9), 'photo.jpg');
+          p.state('Envoi…', 0.5);
+          url = (await api.post('/api/media', fd)).url;
+        }
+        p.state('Envoi…', 0.9);
+        const res = await post({ image: url, ratio: ratio || undefined, replyTo: replyTo || undefined });
+        p.el.remove();
+        URL.revokeObjectURL(local);
+        done(res);
+      } catch (err) {
+        p.failed(err.status === 0 ? 'Connexion perdue' : err.message || 'Envoi impossible', attempt);
+      }
+    };
+    attempt();
+    return true;
+  }
+  return { sendVideo, sendPhoto };
+}
+
 export async function messagesView(ctx) {
   const username = ctx.params.username || null;
+  const groupId = ctx.params.id ? Number.parseInt(ctx.params.id, 10) || null : null;
   ctx.title = 'Messages — AURUM';
   const listHost = h('div', { class: 'dm-list' }, spinner());
-  const newBtn = h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Nouveau message', onclick: () => pickUser('Nouveau message', (u) => navigate(`/messages/${enc(u.username)}`)) }, icon('pen'));
+  const newBtn = h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Nouveau message', onclick: newChat }, icon('pen'));
   const stories = storiesBar();
   ctx.onCleanup(() => stories.destroy?.());
   const side = h('aside', { class: 'dm-side' }, h('header', { class: 'page-head' }, h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Retour', onclick: () => navigate('/boite') }, icon('back')), h('h1', null, 'Messages'), newBtn), stories, listHost);
   const threadHost = h('section', { class: 'dm-thread' });
-  const root = h('div', { class: `dm${username ? ' has-thread' : ''}` }, side, threadHost);
+  const root = h('div', { class: `dm${username || groupId ? ' has-thread' : ''}` }, side, threadHost);
 
+  // Conversations et groupes, du plus récent au plus ancien (« Tout le monde » 🗺️ en tête)
   async function loadList() {
     try {
-      const { conversations } = await api.get('/api/conversations');
-      listHost.replaceChildren(...(conversations.length ? conversations.map((c) => convRow(c, username && c.user.username.toLowerCase() === username.toLowerCase())) : [emptyState('send', 'Aucune conversation', 'Écris à quelqu’un pour commencer.')]));
+      const d = await api.get('/api/conversations');
+      const rows = chatRows(d, { username, groupId });
+      const alone = !d.conversations.length && (d.groups || []).every((g) => g.everyone);
+      listHost.replaceChildren(...rows, ...(alone ? [emptyState('send', 'Aucune conversation', 'Écris à quelqu’un ou crée un groupe pour commencer.')] : []));
     } catch (err) {
       listHost.replaceChildren(emptyState('alert', 'Messages indisponibles', err.message));
     }
   }
   loadList();
+  const reloadList = debounce(loadList, 400);
 
   ctx.onCleanup(fastPoll());
+  if (groupId) {
+    const offs = ['rt:gmessage', 'rt:gchange'].map((ev) => store.on(ev, reloadList));
+    ctx.onCleanup(() => offs.forEach((fn) => fn()));
+    await groupThread(ctx, threadHost, groupId, { loadList });
+    return root;
+  }
   if (!username) {
     threadHost.append(emptyState('send', 'Tes messages', 'Choisis une conversation, ou écris à quelqu’un.', h('button', { type: 'button', class: 'btn btn-primary', onclick: () => newBtn.click() }, 'Nouveau message')));
-    const off = store.on('rt:message', loadList);
-    ctx.onCleanup(off);
+    const offs = ['rt:message', 'rt:gmessage', 'rt:gchange'].map((ev) => store.on(ev, reloadList));
+    ctx.onCleanup(() => offs.forEach((fn) => fn()));
     return root;
   }
 
@@ -544,115 +684,24 @@ export async function messagesView(ctx) {
       }, true),
     ) });
   });
-  // Bulle d'une vidéo en cours d'envoi : aperçu, pourcentage, reprise en cas d'échec
-  const pendingBubble = () => {
-    const img = h('img', { alt: '', hidden: true });
-    const label = h('b', null, 'Préparation…');
-    const bar = h('i', { class: 'dm-up-bar' });
-    const retry = h('button', { type: 'button', class: 'dm-up-retry', hidden: true }, 'Réessayer');
-    const box = h('div', { class: 'dm-video dm-up', style: { aspectRatio: String(9 / 16) } }, img, h('span', { class: 'dm-up-state' }, label), h('span', { class: 'dm-up-track' }, bar), retry);
-    const el = h('div', { class: 'dm-msg mine dm-pending' }, h('div', { class: 'dm-stack' }, box));
-    return {
-      el,
-      poster(url, ratio) {
-        if (url) {
-          img.src = url;
-          img.hidden = false;
-        }
-        if (ratio) box.style.aspectRatio = String(Math.min(16 / 9, Math.max(9 / 16, ratio)));
-      },
-      state(text, p = null) {
-        box.classList.remove('failed');
-        retry.hidden = true;
-        label.textContent = text;
-        if (p !== null) bar.style.transform = `scaleX(${Math.max(0.02, Math.min(1, p))})`;
-      },
-      failed(text, onRetry) {
-        box.classList.add('failed');
-        label.textContent = text;
-        retry.hidden = false;
-        retry.onclick = (e) => {
-          e.stopPropagation();
-          onRetry();
-        };
-      },
-    };
-  };
+  // Vidéos et photos : bulle d'attente, envoi, reprise en cas d'échec (voir mediaSender)
+  const media = mediaSender({
+    msgs,
+    toBottom,
+    post: (fields) => api.post(`/api/conversations/${enc(username)}`, fields),
+    done: ({ message, streak, celebration }) => {
+      appendMsg(message);
+      paintSeen();
+      toBottom();
+      loadList();
+      updateStreak(streak, celebration);
+    },
+  });
   function sendVideo(file) {
-    if (!isVideoFile(file)) return toast('Choisis une vidéo.', 'error');
-    const replyTo = replyingTo?.id || null;
-    setReply(null);
-    const p = pendingBubble();
-    msgs.append(p.el);
-    toBottom();
-    const memo = {};
-    let info = null;
-    const attempt = async () => {
-      const release = holdUpload(); // pas de mise à jour de l'application pendant l'envoi
-      try {
-        p.state('Préparation…', 0);
-        if (!info) {
-          info = await readVideoInfo(file);
-          p.poster(info.poster ? URL.createObjectURL(info.poster) : null, info.width && info.height ? info.width / info.height : null);
-        }
-        const video = await uploadVideo(file, info, (step, f) => p.state(step === 'prepare' ? 'Préparation…' : `Envoi ${Math.min(99, Math.round((f || 0) * 100))} %`, step === 'prepare' ? 0 : f), memo);
-        p.state('Envoi…', 1);
-        const { message, streak, celebration } = await api.post(`/api/conversations/${enc(username)}`, { videoId: video.id, replyTo: replyTo || undefined });
-        p.el.remove();
-        appendMsg(message);
-        paintSeen();
-        toBottom();
-        loadList();
-        updateStreak(streak, celebration);
-        if (info.url) URL.revokeObjectURL(info.url);
-      } catch (err) {
-        p.failed(err.status === 0 ? 'Connexion perdue' : err.message || 'Envoi impossible', attempt);
-      } finally {
-        release();
-      }
-    };
-    attempt();
+    if (media.sendVideo(file, replyingTo?.id || null)) setReply(null);
   }
   function sendPhoto(file) {
-    if (!String(file.type || '').startsWith('image/') && !/\.(jpe?g|png|webp|gif|heic|heif)$/i.test(file.name || '')) return toast('Choisis une photo.', 'error');
-    const replyTo = replyingTo?.id || null;
-    setReply(null);
-    const p = pendingBubble();
-    const local = URL.createObjectURL(file);
-    let ratio = null;
-    const probe = new Image();
-    probe.onload = () => {
-      ratio = probe.naturalWidth && probe.naturalHeight ? probe.naturalWidth / probe.naturalHeight : null;
-      p.poster(local, ratio);
-    };
-    probe.src = local;
-    p.el.classList.add('is-photo');
-    msgs.append(p.el);
-    toBottom();
-    let url = null;
-    const attempt = async () => {
-      try {
-        p.state('Envoi…', 0.15);
-        if (!url) {
-          const fd = new FormData();
-          fd.append('image', await shrinkImage(file, 2048, 0.9), 'photo.jpg');
-          p.state('Envoi…', 0.5);
-          url = (await api.post('/api/media', fd)).url;
-        }
-        p.state('Envoi…', 0.9);
-        const { message, streak, celebration } = await api.post(`/api/conversations/${enc(username)}`, { image: url, ratio: ratio || undefined, replyTo: replyTo || undefined });
-        p.el.remove();
-        URL.revokeObjectURL(local);
-        appendMsg(message);
-        paintSeen();
-        toBottom();
-        loadList();
-        updateStreak(streak, celebration);
-      } catch (err) {
-        p.failed(err.status === 0 ? 'Connexion perdue' : err.message || 'Envoi impossible', attempt);
-      }
-    };
-    attempt();
+    if (media.sendPhoto(file, replyingTo?.id || null)) setReply(null);
   }
 
   // Actions sur un message : réagir, répondre, copier, retirer pour tous, signaler
@@ -815,6 +864,8 @@ export async function messagesView(ctx) {
     store.on('rt:typing', ({ from }) => {
       if (from === other.id) showTyping();
     }),
+    store.on('rt:gmessage', reloadList),
+    store.on('rt:gchange', reloadList),
   ];
   let poll = 0;
   if (isPolling()) poll = setInterval(() => !document.hidden && fetchNew(), 3000);

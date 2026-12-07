@@ -1,10 +1,10 @@
 // Boîte de réception (nouveaux abonnés, activité, demandes, conversations) et page Activité (filtres).
 import { api, enc } from '../api.js';
 import { store, fastPoll } from '../store.js';
-import { navigate, goBack } from '../router.js';
-import { h, icon, avatar, timeAgo, emptyState, spinner, toast, verifiedMark, scrollRoot } from '../dom.js';
+import { goBack } from '../router.js';
+import { h, icon, avatar, groupAvatar, timeAgo, emptyState, spinner, toast, verifiedMark, scrollRoot, debounce } from '../dom.js';
 import { followButton } from '../components/userlist.js';
-import { pickUser } from './messages.js';
+import { newChat } from './messages.js';
 import { inviteFriends } from '../components/invite.js';
 import { storiesBar } from '../components/stories.js';
 import { recapBanner } from '../components/recap-entry.js';
@@ -126,7 +126,7 @@ export async function inboxView(ctx) {
   const row = (href, ic, cls, title, sub, count) =>
     h('a', { href, class: 'inbox-row' }, h('span', { class: `inbox-ic ${cls}` }, icon(ic)), h('span', { class: 'inbox-text' }, h('b', null, title), h('small', null, sub)), count ? h('span', { class: 'badge-count' }, count > 99 ? '99+' : String(count)) : icon('chevron', 'icon-sm'));
   const convs = h('div', { class: 'conv-list' }, spinner());
-  const newBtn = h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Nouveau message', onclick: () => pickUser('Nouveau message', (u) => navigate(`/messages/${enc(u.username)}`)) }, icon('pen'));
+  const newBtn = h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Nouveau message', onclick: newChat }, icon('pen'));
   // Stories des comptes suivis (et la sienne) en haut de la boîte
   const stories = storiesBar();
   ctx.onCleanup(() => stories.destroy?.());
@@ -145,13 +145,20 @@ export async function inboxView(ctx) {
     h('h2', { class: 'section-title' }, 'Messages'),
     convs,
   );
+  // Conversations et groupes (« Tout le monde » 🗺️ en tête)
+  const paintChats = (d) => {
+    const alone = !d.conversations.length && (d.groups || []).every((g) => g.everyone);
+    convs.replaceChildren(...chatRows(d), ...(alone ? [emptyState('send', 'Aucun message', 'Écris à tes amis, crée un groupe ou partage-leur des vidéos.', h('button', { type: 'button', class: 'btn btn-primary btn-sm', onclick: () => newBtn.click() }, 'Nouveau message'))] : []));
+  };
   try {
-    const { conversations } = await api.get('/api/conversations');
-    convs.replaceChildren(...(conversations.length ? conversations.map((c) => convRow(c)) : [emptyState('send', 'Aucun message', 'Écris à tes amis ou partage-leur des vidéos.', h('button', { type: 'button', class: 'btn btn-primary btn-sm', onclick: () => newBtn.click() }, 'Nouveau message'))]));
+    paintChats(await api.get('/api/conversations'));
   } catch (err) {
     convs.replaceChildren(emptyState('alert', 'Messages indisponibles', err.message));
   }
-  const off = store.on('rt:message', () => api.get('/api/conversations').then(({ conversations }) => conversations.length && convs.replaceChildren(...conversations.map((c) => convRow(c)))).catch(() => {}));
+  const reloadChats = debounce(() => api.get('/api/conversations').then(paintChats).catch(() => {}), 400);
+  const offChats = ['rt:gmessage', 'rt:gchange'].map((ev) => store.on(ev, reloadChats));
+  ctx.onCleanup(() => offChats.forEach((fn) => fn()));
+  const off = store.on('rt:message', reloadChats);
   // Pastilles « Activité » et « Demandes » tenues à jour
   const offCounters = store.on('counters', (n) => {
     const act = root.querySelector('a[href="/activite"]');
@@ -227,6 +234,45 @@ export function streakChip(st, { onOpen = null } = {}) {
     chip.addEventListener('keydown', (e) => (e.key === 'Enter' || e.key === ' ') && open(e));
   }
   return chip;
+}
+
+// Dernier message d'un groupe : « Léa : à ce soir », « Toi : … », ou l'évènement (« Léa a ajouté Zoé »)
+function groupPreview(g) {
+  const last = g.lastMessage;
+  if (!last) return g.everyone ? `Tous les membres d’AURUM · ${g.memberCount} personne${g.memberCount > 1 ? 's' : ''}` : 'Aucun message pour l’instant';
+  if (last.event !== null && last.event !== undefined) return last.event;
+  const who = last.fromMe ? 'Toi : ' : last.sender ? `${last.sender} : ` : '';
+  if (last.deleted) return `${who}Message retiré`;
+  if (!last.body && last.video) return `${who}🎥 Vidéo`;
+  if (!last.body && last.image) return `${who}📷 Photo`;
+  if (!last.body && last.post) return last.fromMe ? 'Tu as partagé une publication' : `${last.sender || 'Quelqu’un'} a partagé une publication`;
+  return `${who}${last.body}`;
+}
+
+export function groupChatRow(g, active = false) {
+  const last = g.lastMessage;
+  const unread = g.unread > 0;
+  return h(
+    'a',
+    { href: `/messages/groupe/${g.id}`, class: `conv conv-group${unread && !g.muted ? ' unread' : ''}${active === true ? ' active' : ''}` },
+    groupAvatar(g, 'md'),
+    h('span', { class: 'conv-text' }, h('b', null, h('span', { class: 'conv-name' }, g.name), g.everyone ? h('span', { class: 'conv-pin', title: 'Épinglé' }, icon('pushpin', 'icon-xs')) : null), h('small', null, groupPreview(g))),
+    h('span', { class: 'conv-meta' },
+      h('small', null, timeAgo(last?.createdAt || g.createdAt)),
+      h('span', { class: 'conv-flags' },
+        g.muted ? h('span', { class: 'conv-muted', title: 'En sourdine' }, icon('bellOff', 'icon-xs')) : null,
+        unread ? h('span', { class: `badge-count${g.muted ? ' quiet' : ''}` }, g.unread > 99 ? '99+' : String(g.unread)) : null)),
+  );
+}
+
+// Conversations privées et groupes mélangés, du plus récent au plus ancien ; le groupe
+// « Tout le monde » 🗺️ reste en tête
+export function chatRows({ groups = [], conversations = [] }, { username = null, groupId = null } = {}) {
+  const items = [
+    ...groups.map((g) => ({ at: g.everyone ? Infinity : g.lastMessage?.createdAt || g.createdAt, row: () => groupChatRow(g, g.id === groupId) })),
+    ...conversations.map((c) => ({ at: c.lastMessage.createdAt, row: () => convRow(c, Boolean(username) && c.user.username.toLowerCase() === username.toLowerCase()) })),
+  ];
+  return items.sort((a, b) => b.at - a.at).map((x) => x.row());
 }
 
 export function convRow(c, active = false) {

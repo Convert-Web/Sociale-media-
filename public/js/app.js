@@ -70,6 +70,7 @@ const ROUTES = [
   { path: '/boite', view: inboxView, layout: 'app', nav: 'inbox', access: 'auth' },
   { path: '/activite', view: activityView, layout: 'app', nav: 'inbox', access: 'auth' },
   { path: '/messages', view: messagesView, layout: 'app', nav: 'messages', access: 'auth', wide: true },
+  { path: '/messages/groupe/:id', view: messagesView, layout: 'app', nav: 'messages', access: 'auth', wide: true },
   { path: '/messages/:username', view: messagesView, layout: 'app', nav: 'messages', access: 'auth', wide: true },
   { path: '/creer', view: createView, layout: 'bare', access: 'auth' },
   { path: '/recap', view: recapView, layout: 'bare', access: 'auth' },

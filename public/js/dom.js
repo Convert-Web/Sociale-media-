@@ -200,6 +200,12 @@ export function avatar(user, size = '', { presence = false, live = false } = {})
   return el;
 }
 
+// Icône d'un groupe : son émoji sur un fond coloré (« Tout le monde » : le dégradé d'AURUM)
+export function groupAvatar(g, size = 'md') {
+  const hue = (Number(g?.id) * 47) % 360 || 0;
+  return h('span', { class: `avatar${size ? ` avatar-${size}` : ''} gavatar${g?.everyone ? ' everyone' : ''}`, style: { '--h': String(hue) }, 'aria-hidden': 'true' }, h('span', { class: 'gavatar-emoji' }, g?.emoji || '💬'));
+}
+
 // Badge « Compte vérifié » (attribué par l'administration)
 export function verifiedMark() {
   return h('span', { class: 'verified', title: 'Compte vérifié', 'aria-label': 'Compte vérifié' }, icon('verified'));

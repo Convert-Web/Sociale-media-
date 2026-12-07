@@ -32,6 +32,11 @@ class Hub {
     return this.clients.has(userId);
   }
 
+  // Comptes connectés en ce moment (groupe « Tout le monde »)
+  onlineIds() {
+    return [...this.clients.keys()];
+  }
+
   send(userId, event, data) {
     const set = this.clients.get(userId);
     if (!set) return;
