@@ -1,6 +1,7 @@
 // Point d'entrée : routage, coquille de l'application (barre du bas sur téléphone, barre latérale
 // sur ordinateur), connexion à la demande, temps réel.
-import { api, enc } from './api.js';
+import { api, enc, newScreen, forgetServed } from './api.js';
+import { startPrefetch } from './prefetch.js';
 import { store, connectRealtime, disconnectRealtime } from './store.js';
 import { navigate, setRenderer, compile, popLayer, closeLayers } from './router.js';
 import { h, icon, avatar, spinner, emptyState, closeModal, closeModals, modalOpen, closeMenu, toast, popMenu, logoMark, modal, syncThemeColor } from './dom.js';
@@ -369,6 +370,7 @@ async function render(opts = {}) {
       console.error(err);
     }
   }
+  newScreen();
 
   const url = new URL(location.href);
   if (lastLocation && !opts.same) scrollPos.set(lastLocation, scroller().scrollTop);
@@ -490,6 +492,7 @@ document.addEventListener('click', (e) => {
     const again = new CustomEvent('vibz:again', { cancelable: true });
     document.dispatchEvent(again);
     if (again.defaultPrevented) return;
+    forgetServed();
   }
   navigate(url.pathname + url.search + url.hash);
 });
@@ -580,6 +583,8 @@ setRenderer(render);
   startInAppNotifications();
   const shownFor = store.user?.id || null;
   render();
+  // Les autres écrans, leurs photos et le début de leurs vidéos se préparent en coulisse
+  startPrefetch(confirmed);
   if (instant) {
     // Réponse du serveur : session expirée ou autre compte, l'écran est refait ; sinon rien ne bouge
     confirmed.then(() => (store.user?.id || null) !== shownFor && render({ same: true })).catch(() => {});

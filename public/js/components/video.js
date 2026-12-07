@@ -531,7 +531,7 @@ const entries = new Map(); // adresse de la vidéo → téléchargement
 let flying = 0;
 let seq = 0;
 let holdUntil = 0; // pause des téléchargements d'avance (la vidéo à l'écran se lit en ligne)
-const saveData = () => Boolean(navigator.connection?.saveData);
+export const saveData = () => Boolean(navigator.connection?.saveData);
 
 function entryFor(v) {
   let e = entries.get(v.url);
@@ -754,6 +754,42 @@ export function preloadVideo(v, { force = false, prio = PRIO.later, keep = false
 export function preloadStart(v, prio = PRIO.later) {
   if (!v?.url || !v.size || saveData()) return;
   want(v, prio, false);
+}
+
+// Début d'une vidéo d'un autre écran (Abonnements, Amis, stories, vidéo partagée en message) : son
+// premier morceau (de quoi démarrer aussitôt, la suite arrive pendant la lecture) est gardé sur le
+// téléphone (sw.js et cache du navigateur), sans occuper la mémoire. Un morceau à la fois, et
+// seulement quand rien de plus urgent ne se télécharge.
+const PUBLIC_VIDEO = /^\/media\/v\/[a-f0-9]{32}\.(mp4|webm)$/;
+const warmQueue = [];
+const warmSeen = new Set();
+let warming = false;
+export function warmStart(v) {
+  if (!v?.url || !PUBLIC_VIDEO.test(v.url) || saveData() || warmSeen.has(v.url) || entries.has(v.url)) return;
+  if (v.expiresAt && v.expiresAt <= Date.now()) return;
+  if (warmSeen.size > 400) warmSeen.clear();
+  warmSeen.add(v.url);
+  warmQueue.push(`${v.url.replace(/\.(mp4|webm)$/, '')}/0.bin`);
+  if (warmQueue.length > 60) warmQueue.splice(0, warmQueue.length - 60); // au-delà, les plus anciens sont abandonnés
+  pumpWarm();
+}
+function pumpWarm() {
+  if (warming || !warmQueue.length) return;
+  clearTimeout(pumpWarm.t);
+  // La vidéo à l'écran et les suivantes passent avant : nouvel essai un peu plus tard
+  if (flying > 0 || holdUntil > Date.now() || document.hidden) {
+    pumpWarm.t = setTimeout(pumpWarm, 2000);
+    return;
+  }
+  warming = true;
+  const url = warmQueue.shift();
+  fetch(url, { priority: 'low' })
+    .then((res) => (res.ok ? res.arrayBuffer() : null))
+    .catch(() => null)
+    .finally(() => {
+      warming = false;
+      pumpWarm();
+    });
 }
 
 // Secondes avant la fin du téléchargement complet (0 : prête ; Infinity : pas commencé)

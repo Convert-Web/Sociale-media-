@@ -1,6 +1,6 @@
 // Accueil : « Pour toi » (algorithme) et « Abonnements », en plein écran, avec accès au LIVE et à la recherche.
 // Aussi utilisé pour une vidéo ouverte par son lien (/@nom/video/123) et pour l'onglet « Amis ».
-import { api, enc } from '../api.js';
+import { api, enc, forget } from '../api.js';
 import { store } from '../store.js';
 import { goBack } from '../router.js';
 import { h, icon, avatar, emptyState, toast, syncThemeColor, logoMark, deName } from '../dom.js';
@@ -53,6 +53,8 @@ function keptScreen(ctx, key, top, build) {
   const holder = k?.holder || { feed: null };
   if (!k) {
     holder.refresh = () => {
+      // Fil tiré vers le bas ou onglet touché à nouveau : les fils gardés d'avance sont relus
+      forget((key) => key.startsWith('/api/feed/'));
       const old = holder.feed;
       holder.feed = build(holder.refresh);
       old.el.replaceWith(holder.feed.el);
