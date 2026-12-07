@@ -571,13 +571,23 @@ export async function shrinkImage(file, maxDim = 1600, quality = 0.85) {
   return blob ? new File([blob], 'photo.jpg', { type: 'image/jpeg' }) : file;
 }
 
-// Logo d'AURUM, petite version (un dégradé propre à chaque logo :
-// un dégradé défini dans un élément masqué ne s'afficherait pas ailleurs)
+// Logo d'AURUM : un A blanc surmonté de son auréole (« aureola », la couronne d'or, vient
+// d'« aurum »), sur le dégradé violet → rose de l'appli. Un dégradé propre à chaque logo :
+// un dégradé défini dans un élément masqué ne s'afficherait pas ailleurs.
+const LOGO_A = 'M455.7 456.5A64.0 64.0 0 0 1 568.3 456.5L736.5 768.5A47.2 47.2 0 0 1 695.0 838.0L651.0 838.0A64.0 64.0 0 0 1 597.1 808.6L564.0 757.0A61.8 61.8 0 0 0 460.0 757.0L426.9 808.6A64.0 64.0 0 0 1 373.0 838.0L329.0 838.0A47.2 47.2 0 0 1 287.5 768.5Z M499.4 538.4A14.0 14.0 0 0 1 524.6 538.4L546.4 584.0A14.0 14.0 0 0 1 533.8 604.0L490.2 604.0A14.0 14.0 0 0 1 477.6 584.0Z';
+const LOGO_HALO = 'M336 232A176 54 0 1 0 688 232A176 54 0 1 0 336 232ZM376 224.8A136 37.2 0 1 0 648 224.8A136 37.2 0 1 0 376 224.8Z';
+const LOGO_HALO_BACK = 'M336.48 228A176 54 0 0 1 687.52 228L647.5 228A136 37.2 0 1 0 376.5 228Z';
 let logoSeq = 0;
 export function logoMark(size = 40) {
   const el = h('span', { class: 'logo-mark', style: { width: `${size}px`, height: `${size}px` }, 'aria-hidden': 'true' });
   const id = `vz${++logoSeq}`;
-  // « Au », le symbole de l'or (numéro 79), en dégradé violet → rose → or sur fond noir : la petite version du logo
-  el.innerHTML = `<svg viewBox="0 0 1024 1024"><defs><linearGradient id="${id}" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#7b5cff"/><stop offset=".6" stop-color="#ff3d7f"/><stop offset="1" stop-color="#ffd84d"/></linearGradient></defs><rect width="1024" height="1024" rx="230" fill="#0b0a10"/><path transform="translate(188.5 700.9)" fill="url(#${id})" d="M2.2 0 126 -369.6H243.6L366.8 0H268.8L185.9 -296.2H182.6L99.1 0ZM72.2 -65.5V-129.4H308V-65.5Z M465 7.8Q416.9 7.8 393.6 -25.8Q370.4 -59.4 370.4 -128.8V-295.7H461.1V-129.9Q461.1 -97.4 470.4 -84.6Q479.6 -71.7 497 -71.7Q509.3 -71.7 519.6 -78.1Q530 -84.6 537.8 -97.7Q545.7 -110.9 549.9 -131.6Q554.1 -152.3 554.1 -181.4V-295.7H644.8V-133.3V0H567.5V-115.4H563.6Q560.2 -72.2 548.5 -45.1Q536.7 -17.9 516 -5Q495.3 7.8 465 7.8Z"/></svg>`;
+  el.innerHTML = `<svg viewBox="0 0 1024 1024"><defs><linearGradient id="${id}" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#7b5cff"/><stop offset=".5" stop-color="#b14dff"/><stop offset="1" stop-color="#ff3d7f"/></linearGradient></defs><rect width="1024" height="1024" rx="232" fill="url(#${id})"/><path d="${LOGO_A}" fill="#fff" fill-rule="evenodd"/><g transform="rotate(-8 512 232)"><path d="${LOGO_HALO}" fill="#fff" fill-rule="evenodd"/><path d="${LOGO_HALO_BACK}" fill="#efe6ff"/></g></svg>`;
   return el;
+}
+
+// Le nom AURUM avec l'auréole au-dessus du A (en-têtes) ; l'auréole prend la couleur du texte
+export function logoWord(cls = '') {
+  const a = h('span', { class: 'logo-word-a' }, 'A');
+  a.insertAdjacentHTML('beforeend', `<svg class="logo-word-halo" viewBox="330 166 364 132" aria-hidden="true"><path transform="rotate(-8 512 232)" d="${LOGO_HALO}" fill="currentColor" fill-rule="evenodd"/></svg>`);
+  return h('span', { class: `logo-word ${cls}`.trim() }, a, 'URUM');
 }

@@ -12,10 +12,10 @@ autre service n'est repris. Les vidéos et musiques de démonstration sont gén�
 (`scripts/make-demo.js`).
 
 **Le design d’AURUM** : fond « encre » le soir, « papier » chaud le jour, dégradé de marque violet →
-rose et touches d’or (le point qui marque l'onglet ouvert). Le logo, c'est « Au », le symbole de l'or
-(numéro 79 du tableau des éléments, d'où le nom AURUM) : en dégradé violet → rose → or sur fond noir, dans
-un cadre du même dégradé, avec le 79 en or ; la petite version (onglet du navigateur, en-tête de l'appli)
-ne garde que « Au ». Formes douces (photos de profil et icônes en « squircle », boutons en pilule). Dans le fil, chaque vidéo ou photo
+rose et touches d’or (le point qui marque l'onglet ouvert). Le logo, c'est l'auréole : *auréole* vient du latin *aureola*,
+« la couronne d'or », tiré d'*aurum*. Un A blanc surmonté de son auréole, sur le dégradé violet → rose de
+l'appli ; dans les en-têtes, le nom AURUM porte l'auréole au-dessus du A, et l'onglet du navigateur a une
+version plus épaisse, lisible en tout petit. Formes douces (photos de profil et icônes en « squircle », boutons en pilule). Dans le fil, chaque vidéo ou photo
 remplit tout l'écran, bord à bord et toujours cadrée de la même façon, sans flou ni voile sombre :
 les onglets, la barre d'actions (J'aime, commentaires, favoris, partage), le nom avec son bouton
 « Suivre » et le dock de navigation sont posés directement dessus, lisibles grâce à une ombre
@@ -189,7 +189,7 @@ dimensionnés pour une communauté qui démarre :
 npm test
 ```
 
-156 tests d'intégration (vrai serveur, base temporaire) couvrent :
+158 tests d'intégration (vrai serveur, base temporaire) couvrent :
 
 - **Comptes** : inscription (âge, mot de passe, conditions, numéro de téléphone, code SMS), connexion,
   blocage après des essais ratés, mot de passe oublié, export des données, suppression du compte.
@@ -209,7 +209,8 @@ npm test
   de l'année (bornes de Paris, comptes bloqués, image), aperçus des liens partagés, LIVE,
   portefeuille, studio.
 - **Exploitation** : modération, tâche planifiée, ménage des fichiers jamais publiés, contenu de
-  démonstration, adresses des pages, reprise d'une base AURUM.
+  démonstration, adresses des pages, reprise d'une base AURUM, icônes du logo (même version
+  partout, tailles exactes, plein cadre pour l'iPhone et Android).
 - **Sécurité, téléphone** : en-têtes identiques sur Vercel et sur le serveur, écritures venues d'un
   autre site, adresses internes refusées (notifications), clé de la tâche planifiée ; bouton retour
   (fenêtres empilées, fermeture par la croix, navigation dans la foulée, envoi en cours) dans un faux

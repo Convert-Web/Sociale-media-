@@ -1,7 +1,7 @@
 'use strict';
 // Images d'aperçu des liens partagés (1200 × 630, JPEG) : ce que montrent WhatsApp, iMessage,
 // Snapchat, Instagram, Messenger ou X quand on y colle un lien AURUM. Fond noir, dégradé
-// violet → rose → or de l'appli, et le contenu du lien : image de la vidéo, nom, légende, sujet…
+// violet → rose de l'appli, et le contenu du lien : image de la vidéo, nom, légende, sujet…
 const fs = require('node:fs');
 const path = require('node:path');
 const { createCanvas, loadImage, GlobalFonts, Path2D } = require('@napi-rs/canvas');
@@ -99,11 +99,10 @@ function drawLines(g, ls, x, top, size, lineHeight, color) {
   return top + ls.length * lineHeight;
 }
 
-// Dégradés de l'appli : celui des boutons (violet → rose) et celui du logo (violet → rose → or)
-function gradient(g, x0, y0, x1, y1, kind = 'app') {
+// Dégradé de l'appli (violet → rose) : celui du logo et des boutons
+function gradient(g, x0, y0, x1, y1) {
   const gr = g.createLinearGradient(x0, y0, x1, y1);
-  const stops = kind === 'logo' ? [[0, '#7B5CFF'], [0.6, '#FF3D7F'], [1, '#FFD84D']] : [[0, '#7B5CFF'], [0.5, '#B14DFF'], [1, '#FF3D7F']];
-  for (const [o, c] of stops) gr.addColorStop(o, c);
+  for (const [o, c] of [[0, '#7B5CFF'], [0.5, '#B14DFF'], [1, '#FF3D7F']]) gr.addColorStop(o, c);
   return gr;
 }
 // Fonds des publications texte (mêmes couleurs que dans l'appli)
@@ -118,19 +117,28 @@ const BG = {
   ciel: ['#a5c8ff', '#6f7bff'],
 };
 
-// « Au », la petite version du logo (même tracé que dans l'appli)
-const AU = new Path2D('M2.2 0 126 -369.6H243.6L366.8 0H268.8L185.9 -296.2H182.6L99.1 0ZM72.2 -65.5V-129.4H308V-65.5Z M465 7.8Q416.9 7.8 393.6 -25.8Q370.4 -59.4 370.4 -128.8V-295.7H461.1V-129.9Q461.1 -97.4 470.4 -84.6Q479.6 -71.7 497 -71.7Q509.3 -71.7 519.6 -78.1Q530 -84.6 537.8 -97.7Q545.7 -110.9 549.9 -131.6Q554.1 -152.3 554.1 -181.4V-295.7H644.8V-133.3V0H567.5V-115.4H563.6Q560.2 -72.2 548.5 -45.1Q536.7 -17.9 516 -5Q495.3 7.8 465 7.8Z');
-function logo(g, x, y, size, { back = TILE } = {}) {
+// Le logo : un A blanc surmonté de son auréole, sur le dégradé de l'appli (même tracé que dans l'appli)
+const LOGO_A = new Path2D('M455.7 456.5A64.0 64.0 0 0 1 568.3 456.5L736.5 768.5A47.2 47.2 0 0 1 695.0 838.0L651.0 838.0A64.0 64.0 0 0 1 597.1 808.6L564.0 757.0A61.8 61.8 0 0 0 460.0 757.0L426.9 808.6A64.0 64.0 0 0 1 373.0 838.0L329.0 838.0A47.2 47.2 0 0 1 287.5 768.5Z M499.4 538.4A14.0 14.0 0 0 1 524.6 538.4L546.4 584.0A14.0 14.0 0 0 1 533.8 604.0L490.2 604.0A14.0 14.0 0 0 1 477.6 584.0Z');
+const LOGO_HALO = new Path2D('M336 232A176 54 0 1 0 688 232A176 54 0 1 0 336 232ZM376 224.8A136 37.2 0 1 0 648 224.8A136 37.2 0 1 0 376 224.8Z');
+const LOGO_HALO_BACK = new Path2D('M336.48 228A176 54 0 0 1 687.52 228L647.5 228A136 37.2 0 1 0 376.5 228Z');
+function logo(g, x, y, size, { tile = true } = {}) {
   g.save();
   g.translate(x, y);
   g.scale(size / 1024, size / 1024);
-  g.fillStyle = back;
-  g.beginPath();
-  g.roundRect(0, 0, 1024, 1024, 230);
-  g.fill();
-  g.translate(188.5, 700.9);
-  g.fillStyle = gradient(g, 2, -370, 645, 8, 'logo');
-  g.fill(AU);
+  if (tile) {
+    g.fillStyle = gradient(g, 0, 0, 1024, 1024);
+    g.beginPath();
+    g.roundRect(0, 0, 1024, 1024, 232);
+    g.fill();
+  }
+  g.fillStyle = WHITE;
+  g.fill(LOGO_A, 'evenodd');
+  g.translate(512, 232);
+  g.rotate((-8 * Math.PI) / 180);
+  g.translate(-512, -232);
+  g.fill(LOGO_HALO, 'evenodd');
+  g.fillStyle = '#EFE6FF';
+  g.fill(LOGO_HALO_BACK);
   g.restore();
 }
 function brand(g, x, y) {
@@ -248,9 +256,9 @@ async function postCard(g, s) {
     drawLines(g, t.lines.map((l) => l), mx + mw / 2, top, t.size, lh, s.textPost.bg === 'soleil' ? '#2A1300' : WHITE);
     g.textAlign = 'left';
   } else {
-    g.fillStyle = gradient(g, mx, my, mx + mw, my + mh, 'logo');
+    g.fillStyle = gradient(g, mx, my, mx + mw, my + mh);
     g.fillRect(mx, my, mw, mh);
-    logo(g, mx + mw / 2 - 70, my + mh / 2 - 70, 140, { back: 'rgba(11,10,16,0.88)' });
+    logo(g, mx + mw / 2 - 120, my + mh / 2 - 120, 240, { tile: false });
   }
   g.restore();
   g.strokeStyle = 'rgba(255,255,255,0.1)';
@@ -258,7 +266,8 @@ async function postCard(g, s) {
   g.beginPath();
   g.roundRect(mx + 1, my + 1, mw - 2, mh - 2, 31);
   g.stroke();
-  if (s.video && (media || !s.textPost)) {
+  // Bouton lecture sur l'image de la vidéo (sans image, le logo reste seul : le bouton dit déjà « Regarder »)
+  if (s.video && media) {
     const cx = mx + mw / 2;
     const cy = my + mh / 2;
     g.fillStyle = 'rgba(11,10,16,0.55)';
@@ -308,7 +317,7 @@ async function postCard(g, s) {
 async function personCard(g, s) {
   const cx = 72 + 176;
   const cy = 315;
-  g.fillStyle = gradient(g, cx - 176, cy - 176, cx + 176, cy + 176, 'logo');
+  g.fillStyle = gradient(g, cx - 176, cy - 176, cx + 176, cy + 176);
   g.beginPath();
   g.arc(cx, cy, 176, 0, Math.PI * 2);
   g.fill();
@@ -472,14 +481,14 @@ async function renderRecap({ recap: r, avatar: face, favorite, favoriteAvatar, h
   g.fillText('Mon année', x - 4, 300);
   g.font = title(300);
   const yw = g.measureText(String(r.year)).width;
-  g.fillStyle = gradient(g, x, 330, x + yw, 570, 'logo');
+  g.fillStyle = gradient(g, x, 330, x + yw, 570);
   g.fillText(String(r.year), x - 10, 560);
 
   // Le compte : photo cerclée du dégradé, nom et @nom
   const ar = 62;
   const acx = x + ar + 8;
   const acy = 680;
-  g.fillStyle = gradient(g, acx - ar - 8, acy - ar - 8, acx + ar + 8, acy + ar + 8, 'logo');
+  g.fillStyle = gradient(g, acx - ar - 8, acy - ar - 8, acx + ar + 8, acy + ar + 8);
   g.beginPath();
   g.arc(acx, acy, ar + 8, 0, Math.PI * 2);
   g.fill();

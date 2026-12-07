@@ -85,7 +85,7 @@ export async function installApp() {
 
 const appHead = (extra = null) =>
   h('div', { class: 'inst-app' },
-    h('span', { class: 'inst-icon' }, h('img', { src: '/img/icon-192.png?v=au79', alt: '', width: 56, height: 56 }), extra),
+    h('span', { class: 'inst-icon' }, h('img', { src: '/img/icon-192.png?v=aureole', alt: '', width: 56, height: 56 }), extra),
     h('div', null, h('b', null, 'AURUM'), h('small', null, location.host)));
 
 // Pendant le téléchargement par le navigateur, puis « installée »

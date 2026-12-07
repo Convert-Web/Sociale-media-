@@ -239,12 +239,16 @@ async function describe(ctx, kind, key) {
   return null;
 }
 
+// Dessin des images : à changer quand leur apparence change (nouveau logo…), pour que le CDN
+// et les messageries prennent les nouvelles images au lieu de celles gardées un an
+const CARD_DESIGN = 'aureole';
+
 // Adresse de l'image (sa version change avec ce qu'elle montre : les messageries la redemandent)
 async function preview(ctx, kind, key) {
   if (!KINDS.has(kind)) return null;
   const d = await describe(ctx, kind, key);
   if (!d) return null;
-  const version = crypto.createHash('sha1').update(JSON.stringify([d.card, d.images])).digest('hex').slice(0, 10);
+  const version = crypto.createHash('sha1').update(JSON.stringify([CARD_DESIGN, d.card, d.images])).digest('hex').slice(0, 10);
   const id = kind === 'sujet' ? d.page.split('/').pop() : key;
   return { ...d, version, image: `/apercu/${kind}/${encodeURIComponent(id)}.jpg?v=${version}` };
 }
@@ -341,7 +345,7 @@ function previewHandler(ctx) {
     if (!d) {
       // Plus rien à montrer (publication retirée, compte privé…) : l'image générale d'AURUM
       res.setHeader('Cache-Control', 'public, max-age=300');
-      return res.redirect(302, '/img/og.jpg?v=au79');
+      return res.redirect(302, '/img/og.jpg?v=aureole');
     }
     // Une seule version dessinée par contenu : toute autre adresse renvoie vers la bonne
     if (req.query.v !== d.version) {

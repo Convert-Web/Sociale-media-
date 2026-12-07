@@ -4,7 +4,7 @@ import { api, enc, newScreen, forgetServed } from './api.js';
 import { startPrefetch } from './prefetch.js';
 import { store, connectRealtime, disconnectRealtime } from './store.js';
 import { navigate, setRenderer, compile, popLayer, closeLayers } from './router.js';
-import { h, icon, avatar, spinner, emptyState, closeModal, closeModals, modalOpen, closeMenu, toast, popMenu, logoMark, modal, syncThemeColor } from './dom.js';
+import { h, icon, avatar, spinner, emptyState, closeModal, closeModals, modalOpen, closeMenu, toast, popMenu, logoMark, logoWord, modal, syncThemeColor } from './dom.js';
 import { openSheet, closeSheet, sheetOpen } from './components/sheet.js';
 import { installFormValidation } from './forms.js';
 import { trackPage, cookieBanner } from './components/cookies.js';
@@ -150,7 +150,7 @@ function openLoginSheet(reason) {
 document.addEventListener('vibz:login', (e) => openLoginSheet(e.detail?.reason));
 document.addEventListener('vibz:edit-post', (e) => editPost(e.detail));
 
-const wordmark = () => h('a', { href: '/', class: 'brand', 'aria-label': 'AURUM, accueil' }, logoMark(34), h('span', { class: 'brand-name' }, 'AURUM'));
+const wordmark = () => h('a', { href: '/', class: 'brand', 'aria-label': 'AURUM, accueil' }, logoWord('brand-name'));
 
 // Apparence sans compte : le choix est gardé dans ce navigateur
 function themePicker() {
