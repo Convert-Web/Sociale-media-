@@ -27,6 +27,11 @@ try {
 } catch (e) {
   /* stockage indisponible */
 }
+// Page noire au départ (fil, vidéo, page d'entrée, LIVE, caméra) : l'écran de démarrage est noir
+// aussi, sans éclair clair avant elle (retiré dès que la page est affichée, js/app.js)
+if (/^\/(?:$|rejoindre|abonnements|amis|creer|live\/|@[^/]+\/video\/)/.test(location.pathname)) {
+  document.documentElement.classList.add('boot-dark');
+}
 
 (function () {
   if (!('serviceWorker' in navigator)) return;

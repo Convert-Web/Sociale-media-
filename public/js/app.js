@@ -430,6 +430,7 @@ async function render(opts = {}) {
   if (!el) return;
   const back = opts.pop ? scrollPos.get(lastLocation) : undefined;
   container.replaceChildren(el);
+  document.documentElement.classList.remove('boot-dark');
   if (back) restoreScroll(back);
   else if (location.hash) setTimeout(() => document.getElementById(decodeURIComponent(location.hash.slice(1)))?.scrollIntoView(), 50);
   else if (!opts.same) scroller().scrollTop = 0;
@@ -562,6 +563,7 @@ setRenderer(render);
     try {
       await confirmed;
     } catch (err) {
+      document.documentElement.classList.remove('boot-dark');
       appEl.replaceChildren(errorView(err));
       return;
     }
