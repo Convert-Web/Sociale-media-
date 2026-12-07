@@ -605,6 +605,25 @@ input[type='range'] {
   height: 100%;
   display: block;
 }
+/* Le nom AURUM, l'auréole posée au-dessus du A (la place est gardée au-dessus des lettres) */
+.logo-word {
+  display: inline-block;
+  padding-top: 0.3em;
+  line-height: 1;
+  white-space: nowrap;
+}
+.logo-word-a {
+  position: relative;
+  display: inline-block;
+}
+.logo-word-halo {
+  position: absolute;
+  left: 50%;
+  top: -0.29em;
+  width: 0.71em;
+  transform: translateX(-50%);
+  overflow: visible;
+}
 .brand {
   display: flex;
   align-items: center;
