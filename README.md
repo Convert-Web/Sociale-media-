@@ -80,10 +80,30 @@ discrète autour des lettres et des icônes. Titres en Bricolage Grotesque, text
   demande, icônes compressées (pngquant), cache long des polices et images, application gardée
   sur le téléphone (service worker), ouverture instantanée ; aucun flou d'arrière-plan (très coûteux
   au-dessus d'une vidéo ou de la caméra), images décodées hors du fil principal.
+- **Tout prêt d'avance** (`public/js/prefetch.js`) : dès l'ouverture, les écrans principaux (Boîte,
+  Messages et les 6 conversations les plus récentes, Activité, son profil, Abonnements, Amis,
+  Explorer, Actu, LIVE, stories, Sujet du jour) sont téléchargés en coulisse et relus régulièrement
+  tant qu'on se sert de l'application ; un écran ouvert s'affiche aussitôt, sans roue. Sur un bon
+  réseau viennent ensuite leurs photos, le début de leurs vidéos (vidéos partagées en message
+  comprises) et le code des écrans rares ; une vidéo reçue en message se charge dès qu'elle arrive
+  à l'écran ; toucher un profil ou une vidéo lance sa page avant même que le doigt se lève. Rien de
+  périmé : une action (message, abonnement, J'aime…) fait oublier ce qu'elle change, ce qui arrive
+  en temps réel aussi, et toucher à nouveau un onglet ou tirer un fil le relit au serveur. Une
+  conversation lue d'avance n'est pas marquée comme lue (le « Vu » reste exact) ; elle l'est à son
+  ouverture. Réseau lent (3G) ou mode « économie de données » : seulement les textes. Mesuré sur un
+  téléphone simulé : en 4G, les écrans s'ouvrent en moins de 30 ms au lieu de 0,1 à 0,5 s ; en 3G,
+  10 écrans sur 12 en moins de 50 ms au lieu de 0,6 à 5 s.
 - **Téléphone (Android, iPhone)** : le bouton retour et le geste retour ferment d'abord la fenêtre
   ouverte (commentaires, partage, menu, stories, photo agrandie), une à une, sans entrée
   d'historique fantôme ; copie des liens possible même dans les navigateurs intégrés aux autres
   applications (sinon le lien s'affiche, prêt à copier).
+- **Accès à la caméra** : la question « Autoriser ? » vient du navigateur, qui seul peut la retenir
+  (Chrome le fait après « Autoriser » ; Safari la repose tant que le site est sur « Demander »,
+  et Apple ne garde pas la réponse d'une appli ajoutée à l'écran d'accueil). Quand le téléphone
+  la repose, la caméra et le LIVE proposent une fois « Règle-la une fois pour toutes », avec les
+  étapes exactes de l'appareil (Safari, écran d'accueil de l'iPhone, Chrome sur Android) ; accès
+  refusé ou caméra prise par une autre appli : message clair et « Réessayer ». Question reprise
+  dans l'Aide.
 - **Données personnelles** : politique de confidentialité (RGPD) complète, CGU, CGV, mentions
   légales (informations de l'éditeur à saisir dans Administration → Légal), bannière cookies
   (refuser aussi simple qu'accepter), mesure d'audience anonyme sans cookie.
@@ -168,7 +188,7 @@ dimensionnés pour une communauté qui démarre :
 npm test
 ```
 
-118 tests d'intégration (vrai serveur, base temporaire) couvrent :
+132 tests d'intégration (vrai serveur, base temporaire) couvrent :
 
 - **Comptes** : inscription (âge, mot de passe, conditions, numéro de téléphone, code SMS), connexion,
   blocage après des essais ratés, mot de passe oublié, export des données, suppression du compte.
@@ -188,7 +208,11 @@ npm test
 - **Sécurité, téléphone** : en-têtes identiques sur Vercel et sur le serveur, écritures venues d'un
   autre site, adresses internes refusées (notifications), clé de la tâche planifiée ; bouton retour
   (fenêtres empilées, fermeture par la croix, navigation dans la foulée, envoi en cours) dans un faux
-  navigateur dont l'historique se comporte comme le vrai.
+  navigateur dont l'historique se comporte comme le vrai ; accès à la caméra (question reposée ou
+  retenue, étapes selon l'appareil, accès refusé ou caméra occupée).
+- **Tout prêt d'avance** : conversation lue d'avance ni marquée comme lue ni privée de ses
+  félicitations, puis lue à son ouverture ; réponses gardées servies une fois par écran, relues au
+  serveur ensuite, oubliées quand une action les rend périmées (et seulement celles-là).
 
 ## Architecture
 
@@ -212,6 +236,7 @@ src/
 public/
   index.html, css/      Interface (application monopage, sans étape de compilation)
   js/components/        Fil vertical, lecteur, commentaires, partage, montage, envoi…
+  js/prefetch.js        Écrans, photos et débuts de vidéos préparés d'avance (avec js/api.js)
   js/views/             Accueil, Explorer, recherche, profil, création, LIVE, messages…
   demo/                 Vidéos de démonstration générées (scripts/make-demo.js)
 scripts/                Génération de la démo, ajout de la démo dans la base

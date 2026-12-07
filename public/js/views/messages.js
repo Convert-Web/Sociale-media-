@@ -1,7 +1,8 @@
 // Messagerie : conversations et discussion en temps réel (« Vu », « écrit… »), vidéos partagées,
 // vidéos filmées ou choisies sur le téléphone (en qualité d'origine), émojis, signalement d'un
 // message, blocage. Flamme 🔥 : les jours où l'on s'envoie des vidéos comptent double.
-import { api, enc } from '../api.js';
+import { api, enc, forget, preload } from '../api.js';
+import { keptThread } from '../prefetch.js';
 import { store, isPolling, fastPoll } from '../store.js';
 import { navigate } from '../router.js';
 import { h, icon, avatar, spinner, emptyState, clock, dayLabel, richText, autosize, toast, modal, debounce, verifiedMark, short, confirmDialog, lightbox, shrinkImage, copyWithToast } from '../dom.js';
@@ -11,7 +12,7 @@ import { reportDialog } from '../components/report.js';
 import { openSheet, closeSheet } from '../components/sheet.js';
 import { convRow, streakChip, FLAME_LEVELS, flameLevel, flamesLabel } from './inbox.js';
 import { playNotifSound } from '../notify.js';
-import { readVideoInfo, uploadVideo, isVideoFile, noSave, clockLabel } from '../components/video.js';
+import { readVideoInfo, uploadVideo, isVideoFile, noSave, clockLabel, saveData } from '../components/video.js';
 import { holdUpload } from '../components/uploads.js';
 import { openUserStories, storiesBar } from '../components/stories.js';
 
@@ -116,6 +117,29 @@ function showCelebration(c, name) {
 }
 
 // Vidéo envoyée en message : aperçu, puis lecture au toucher (son compris), commandes du téléphone
+// Vidéos des messages : chacune commence à se charger dès qu'elle arrive à l'écran, pour partir
+// aussitôt au toucher. Quatre au plus restent chargées (les plus anciennes qui ne jouent pas sont
+// libérées) ; rien d'avance en mode « économie de données ».
+const dmWarm = []; // de la plus ancienne à la plus récente
+const dmSeen = typeof IntersectionObserver === 'function'
+  ? new IntersectionObserver((entries) => {
+    for (const e of entries) {
+      e.target.__visible = e.isIntersecting;
+      if (e.isIntersecting) e.target.__warm?.();
+    }
+  })
+  : null;
+function unload(el) {
+  el.removeAttribute('src');
+  el.preload = 'none';
+  el.load();
+}
+// Conversation quittée : ses vidéos cessent de se charger
+function releaseDmVideos() {
+  dmSeen?.disconnect();
+  for (const el of dmWarm.splice(0)) unload(el);
+}
+
 function videoBubble(v) {
   if (!v || v.unavailable) return h('div', { class: 'dm-post gone' }, icon('eyeOff', 'icon-sm'), 'Vidéo indisponible');
   const ratio = v.width && v.height ? Math.min(16 / 9, Math.max(9 / 16, v.width / v.height)) : 9 / 16;
@@ -124,13 +148,26 @@ function videoBubble(v) {
   const play = h('span', { class: 'dm-video-play', 'aria-hidden': 'true' }, h('span', null, icon('play')));
   const dur = v.duration ? h('span', { class: 'dm-video-dur' }, clockLabel(v.duration)) : null;
   const box = h('div', { class: 'dm-video', style: { aspectRatio: String(ratio) }, role: 'button', tabindex: 0, 'aria-label': 'Lire la vidéo' }, el, play, dur);
+  box.__warm = () => {
+    if (el.getAttribute('src') || saveData()) return;
+    el.preload = 'auto';
+    el.src = v.url;
+    dmWarm.push(el);
+    // Au-delà de quatre : la plus ancienne qui n'est plus à l'écran et que l'on n'a pas lancée est
+    // libérée (rechargée si elle revient à l'écran)
+    if (dmWarm.length > 4) {
+      const i = dmWarm.findIndex((x) => !x.parentElement?.__visible && x.paused && !x.controls);
+      if (i >= 0) unload(dmWarm.splice(i, 1)[0]);
+    }
+  };
+  dmSeen?.observe(box);
   const start = () => {
     box.removeEventListener('click', start);
     box.removeAttribute('role');
     box.removeAttribute('tabindex');
     play.remove();
     dur?.remove();
-    el.src = v.url;
+    if (el.getAttribute('src') !== v.url) el.src = v.url;
     el.controls = true;
     el.play().catch(() => {});
   };
@@ -312,14 +349,20 @@ export async function messagesView(ctx) {
     return root;
   }
 
-  // Discussion
-  let data;
-  try {
-    data = await api.get(`/api/conversations/${enc(username)}`);
-  } catch (err) {
-    threadHost.append(emptyState('user', 'Conversation impossible', err.message));
-    return root;
+  // Discussion. Lue d'avance (js/prefetch.js) : elle s'affiche aussitôt, et le serveur est prévenu
+  // de son ouverture juste après (messages marqués comme lus, flamme du moment, félicitations,
+  // messages arrivés entre-temps). Sinon on l'attend.
+  let data = keptThread(username);
+  let opened = !data;
+  if (!data) {
+    try {
+      data = await api.get(`/api/conversations/${enc(username)}`);
+    } catch (err) {
+      threadHost.append(emptyState('user', 'Conversation impossible', err.message));
+      return root;
+    }
   }
+  ctx.onCleanup(releaseDmVideos);
   const other = data.user;
   const meId = store.user.id;
   // Sur téléphone, la discussion occupe tout l'écran (sans la barre d'onglets)
@@ -721,8 +764,20 @@ export async function messagesView(ctx) {
 
   // Temps réel : messages, « Vu », « écrit… » ; sur Vercel, relecture toutes les 3 secondes
   const fetchNew = async () => {
-    const d = await api.get(`/api/conversations/${enc(username)}?after=${lastId}&since=${syncAt}`).catch(() => null);
-    if (!d) return;
+    const opening = !opened;
+    const d = await api.get(`/api/conversations/${enc(username)}?after=${lastId}&since=${syncAt}${opening ? '&open=1' : ''}`).catch(() => null);
+    if (!d) {
+      // Ouverture pas encore signalée (réseau) : nouvel essai sans attendre le prochain message
+      if (opening && !isPolling() && root.isConnected) setTimeout(() => !opened && root.isConnected && fetchNew(), 4000);
+      return;
+    }
+    if (opening) {
+      opened = true;
+      // Copie de cette discussion et liste des conversations (pastille « non lu ») : périmées ; la
+      // liste est relue aussitôt (retour à la boîte sans attente)
+      forget((key) => key === '/api/conversations' || key === `/api/conversations/${enc(username)}`);
+      preload('/api/conversations').catch(() => {});
+    }
     if (d.now) syncAt = d.now;
     const atBottom = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 80;
     for (const m of d.messages) appendMsg(m);
@@ -763,6 +818,7 @@ export async function messagesView(ctx) {
   ];
   let poll = 0;
   if (isPolling()) poll = setInterval(() => !document.hidden && fetchNew(), 3000);
+  if (!opened) fetchNew();
   ctx.onCleanup(() => {
     offs.forEach((fn) => fn());
     clearInterval(poll);

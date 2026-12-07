@@ -385,34 +385,10 @@ export async function uploadVideo(file, info, onStep, memo = {}) {
 }
 
 // ---------------------------------------------------------------------------
-// Lecteur du fil : lecture automatique (muette) dès que la vidéo est à l'écran,
-// son au toucher du haut-parleur, pause au toucher de l'image.
+// Son : activé par défaut ; le choix vaut pour toutes les vidéos de la session.
 // ---------------------------------------------------------------------------
-let soundOn = true; // son activé par défaut ; le choix vaut pour toutes les vidéos de la session
-let soundBlocked = false; // son refusé par le navigateur faute de toucher
+let soundOn = true;
 export const sound = { get: () => soundOn, set: (v) => (soundOn = Boolean(v)) };
-const players = new Set();
-const io = typeof IntersectionObserver !== 'undefined'
-  ? new IntersectionObserver((entries) => {
-      for (const e of entries) {
-        const p = e.target.__player;
-        if (!p) continue;
-        if (e.isIntersecting && e.intersectionRatio >= 0.6) p.auto();
-        else p.stop();
-      }
-    }, { threshold: [0, 0.6, 1] })
-  : null;
-
-// Vues : une fois par vidéo et par visite (le serveur ne compte qu'une vue par membre)
-const viewsSent = new Set();
-export function countView(postId) {
-  if (!postId || viewsSent.has(postId)) return null;
-  viewsSent.add(postId);
-  return api.post(`/api/posts/${postId}/view`).catch(() => {
-    viewsSent.delete(postId);
-    return null;
-  });
-}
 
 // Pas d'enregistrement depuis le lecteur : ni bouton de téléchargement, ni menu, ni image incrustée
 export function noSave(el) {
@@ -422,178 +398,6 @@ export function noSave(el) {
   el.disableRemotePlayback = true;
   el.addEventListener('contextmenu', (e) => e.preventDefault());
   return el;
-}
-
-// Préchargement : une vidéo du fil se télécharge quand elle approche de l'écran (un écran avant)
-// et que l'on ralentit dessus — pas quand on la survole en défilant vite (bande passante économisée)
-const nearTimers = new WeakMap();
-const nearIo = typeof IntersectionObserver !== 'undefined'
-  ? new IntersectionObserver((entries) => {
-      for (const e of entries) {
-        clearTimeout(nearTimers.get(e.target));
-        if (!e.isIntersecting) continue;
-        nearTimers.set(e.target, setTimeout(() => {
-          e.target.__player?.near();
-          nearIo.unobserve(e.target);
-        }, 350));
-      }
-    }, { rootMargin: '100% 0px' })
-  : null;
-
-export function videoPlayer(v, { onOpen, onDouble, postId = null } = {}) {
-  if (v.expiresAt && v.expiresAt <= Date.now()) {
-    return h('div', { class: 'vp vp-gone' }, icon('clock'), h('span', null, 'Vidéo disparue'));
-  }
-  // Pas de source tant que la vidéo n'approche pas de l'écran : elle se télécharge alors en entier
-  const el = noSave(h('video', { class: 'vp-video', poster: v.poster || undefined, preload: 'auto', loop: true, playsinline: true, 'webkit-playsinline': '' }));
-  el.muted = !soundOn;
-  el.playsInline = true;
-  const soundBtn = h('button', { class: 'vp-sound', type: 'button', 'aria-label': 'Son' }, icon(soundOn ? 'sound' : 'mute'));
-  const playMark = h('span', { class: 'vp-play', hidden: true }, icon('playBadge'));
-  const bar = h('span', { class: 'vp-bar' }, h('i'));
-  // Format exact de la vidéo (verticale, carrée ou horizontale) : jamais recadrée
-  const ratio = v.width && v.height ? v.width / v.height : null;
-  // Cadre pleine largeur sur fond noir : une vidéo verticale s'y affiche entière (bandes noires
-  // sur les côtés) sans transformer le fil en colonne étroite ni dépasser l'écran
-  const fit = (r) => ({ aspectRatio: String(Math.max(r, 4 / 5)) });
-  const wrap = h('div', { class: 'vp', style: fit(ratio || 9 / 16) }, el, playMark, bar, soundBtn,
-    onOpen ? h('button', { class: 'vp-open', type: 'button', 'aria-label': 'Plein écran', onclick: (e) => { e.stopPropagation(); onOpen(); } }, icon('expand')) : null,
-  );
-  let userPaused = false;
-  let wanted = false; // à l'écran : doit jouer dès que possible
-  let checking = false;
-  // Lecture progressive ; au moindre souci (erreur, aucune image), retour à la lecture en ligne
-  const startProgressive = () => {
-    let shown = false;
-    const fallback = () => {
-      if (el.dataset.mode !== 'progressive') return;
-      reportVideoIssue('lecture progressive abandonnée (Salon)', v, { rs: el.readyState, err: el.error?.code || null });
-      disableProgressive();
-      setSource(el, v, v.url);
-      if (wanted && !userPaused) el.play().catch(() => {});
-    };
-    playProgressive(el, v, { onFail: fallback });
-    el.addEventListener('loadeddata', () => (shown = true), { once: true });
-    el.addEventListener('error', fallback, { once: true });
-    setTimeout(() => !shown && el.readyState < 2 && fallback(), 4500);
-  };
-  const paintSound = () => soundBtn.replaceChildren(icon(el.muted ? 'mute' : 'sound'));
-  const player = {
-    // À l'approche de l'écran : téléchargement complet, puis source locale (lecture immédiate)
-    near() {
-      // Lecture progressive possible : le début suffit (démarrage immédiat, moins de données)
-      if (canProgressive()) return preloadStart(v, PRIO.later);
-      const job = preloadVideo(v);
-      if (!job) return;
-      job.then((local) => {
-        if (local && (!el.getAttribute('src') || (el.paused && el.currentTime === 0 && el.getAttribute('src') !== local))) setSource(el, v, local);
-        if (local && wanted && el.paused) player.auto();
-      });
-    },
-    auto() {
-      if (userPaused) return;
-      wanted = true;
-      if (el.dataset.mode === 'progressive') resumePreload(v); // la suite de la vidéo reprend
-      if (!el.getAttribute('src') && !localVideo(v) && canProgressive()) {
-        // Lecture progressive (comme le plein écran) ; premier morceau absent : on l'attend un peu
-        const ready = progressiveReady(v);
-        if (ready === null) {
-          if (checking) return;
-          checking = true;
-          progressiveCheck(v).then((ok) => {
-            checking = false;
-            if (!wanted || userPaused || el.getAttribute('src')) return;
-            if (ok) startProgressive();
-            else setSource(el, v, v.url);
-            player.auto();
-          });
-          return;
-        }
-        if (ready) startProgressive();
-      }
-      if (!el.getAttribute('src')) {
-        const local = localVideo(v);
-        // Téléchargement presque fini : l'aperçu reste affiché, la vidéo part dès qu'elle est là
-        // (sans la télécharger une seconde fois) ; sinon lecture en ligne tout de suite
-        if (!local && preloadEta(v) < 2.5) {
-          const job = preloadVideo(v, { prio: PRIO.next });
-          if (job) {
-            const go = (url) => {
-              if (!wanted || userPaused || el.getAttribute('src')) return;
-              if (!url) cancelPreload(v);
-              setSource(el, v, url || v.url);
-              player.auto();
-            };
-            job.then(go);
-            setTimeout(() => go(null), 3000); // au pire, en ligne au bout de 3 s
-            return;
-          }
-        }
-        if (!local) cancelPreload(v); // lue en ligne : pas un second téléchargement en parallèle
-        setSource(el, v, local || v.url);
-      }
-      // Son seulement si le navigateur l'autorise (après un premier toucher) ; sinon lecture muette
-      // directe, sans tentative ratée qui ferait hoqueter la vidéo
-      el.muted = !(soundOn && !soundBlocked && navigator.userActivation?.hasBeenActive);
-      paintSound();
-      el.play().catch(() => {
-        if (el.muted) return;
-        soundBlocked = true; // refusé une fois : on ne réessaie plus pendant cette visite
-        el.muted = true;
-        paintSound();
-        el.play().catch(() => {});
-      });
-    },
-    stop() {
-      wanted = false;
-      el.pause();
-      if (el.dataset.mode === 'progressive') relaxPreload(v); // hors de l'écran : la suite attend
-    },
-  };
-  wrap.__player = player;
-  if (!ratio) el.addEventListener('loadedmetadata', () => el.videoWidth && Object.assign(wrap.style, fit(el.videoWidth / el.videoHeight)), { once: true });
-  players.add(player);
-  soundBtn.addEventListener('click', (e) => {
-    e.stopPropagation();
-    soundOn = el.muted;
-    el.muted = !soundOn;
-    if (soundOn) soundBlocked = false; // le toucher autorise le son
-    paintSound();
-    if (el.paused) el.play().catch(() => {});
-  });
-  onTaps(el, {
-    single: () => {
-      // Vidéo muette qui joue : le premier toucher active le son (comme sur Instagram)
-      if (el.muted && !el.paused) {
-        soundOn = true;
-        soundBlocked = false;
-        el.muted = false;
-        paintSound();
-        el.play().catch(() => {});
-        return;
-      }
-      if (el.paused) {
-        userPaused = false;
-        el.play().catch(() => {});
-      } else {
-        userPaused = true;
-        el.pause();
-      }
-    },
-    double: onDouble ? (e) => onDouble(wrap, e) : null,
-  });
-  el.addEventListener('error', () => el.getAttribute('src') && reportVideoIssue('erreur de lecture (Salon)', v, { mode: el.dataset.mode, err: el.error?.code || null, msg: String(el.error?.message || '').slice(0, 120) }));
-  el.addEventListener('play', () => (playMark.hidden = true));
-  el.addEventListener('pause', () => (playMark.hidden = !userPaused));
-  el.addEventListener('timeupdate', () => {
-    const d = Number.isFinite(el.duration) && el.duration > 0 ? el.duration : v.duration;
-    if (d) bar.firstChild.style.transform = `scaleX(${Math.min(1, el.currentTime / d)})`;
-    // Vue comptée après 2 secondes de lecture, comme dans le plein écran
-    if (postId && el.currentTime >= Math.min(2, (d || 4) * 0.6)) countView(postId);
-  });
-  io?.observe(wrap);
-  nearIo?.observe(wrap);
-  return wrap;
 }
 
 // ---------------------------------------------------------------------------
@@ -727,7 +531,7 @@ const entries = new Map(); // adresse de la vidéo → téléchargement
 let flying = 0;
 let seq = 0;
 let holdUntil = 0; // pause des téléchargements d'avance (la vidéo à l'écran se lit en ligne)
-const saveData = () => Boolean(navigator.connection?.saveData);
+export const saveData = () => Boolean(navigator.connection?.saveData);
 
 function entryFor(v) {
   let e = entries.get(v.url);
@@ -952,6 +756,42 @@ export function preloadStart(v, prio = PRIO.later) {
   want(v, prio, false);
 }
 
+// Début d'une vidéo d'un autre écran (Abonnements, Amis, stories, vidéo partagée en message) : son
+// premier morceau (de quoi démarrer aussitôt, la suite arrive pendant la lecture) est gardé sur le
+// téléphone (sw.js et cache du navigateur), sans occuper la mémoire. Un morceau à la fois, et
+// seulement quand rien de plus urgent ne se télécharge.
+const PUBLIC_VIDEO = /^\/media\/v\/[a-f0-9]{32}\.(mp4|webm)$/;
+const warmQueue = [];
+const warmSeen = new Set();
+let warming = false;
+export function warmStart(v) {
+  if (!v?.url || !PUBLIC_VIDEO.test(v.url) || saveData() || warmSeen.has(v.url) || entries.has(v.url)) return;
+  if (v.expiresAt && v.expiresAt <= Date.now()) return;
+  if (warmSeen.size > 400) warmSeen.clear();
+  warmSeen.add(v.url);
+  warmQueue.push(`${v.url.replace(/\.(mp4|webm)$/, '')}/0.bin`);
+  if (warmQueue.length > 60) warmQueue.splice(0, warmQueue.length - 60); // au-delà, les plus anciens sont abandonnés
+  pumpWarm();
+}
+function pumpWarm() {
+  if (warming || !warmQueue.length) return;
+  clearTimeout(pumpWarm.t);
+  // La vidéo à l'écran et les suivantes passent avant : nouvel essai un peu plus tard
+  if (flying > 0 || holdUntil > Date.now() || document.hidden) {
+    pumpWarm.t = setTimeout(pumpWarm, 2000);
+    return;
+  }
+  warming = true;
+  const url = warmQueue.shift();
+  fetch(url, { priority: 'low' })
+    .then((res) => (res.ok ? res.arrayBuffer() : null))
+    .catch(() => null)
+    .finally(() => {
+      warming = false;
+      pumpWarm();
+    });
+}
+
 // Secondes avant la fin du téléchargement complet (0 : prête ; Infinity : pas commencé)
 export function preloadEta(v) {
   const e = v?.url && entries.get(v.url);
@@ -970,9 +810,6 @@ export function relaxPreload(v) {
   if (!e || e.keep || e.state === 'ready' || e.state === 'failed') return;
   e.all = false;
   if (e.prio === PRIO.now) e.prio = PRIO.later;
-}
-export function resumePreload(v) {
-  if (v?.url && v.size) want(v, PRIO.now, true); // lecture progressive : la suite est nécessaire
 }
 
 // Octets déjà reçus pour une vidéo (pour savoir si son téléchargement avance encore)

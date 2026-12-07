@@ -86,9 +86,3 @@ export async function deleteDraft(id) {
     /* déjà retiré */
   }
 }
-
-// Fichiers du brouillon, prêts pour la fenêtre de publication
-export const draftFiles = (d) => ({
-  photos: (d.photos || []).map((p) => new File([p.blob], p.name, { type: p.type })),
-  video: d.video ? new File([d.video.blob], d.video.name, { type: d.video.type }) : null,
-});

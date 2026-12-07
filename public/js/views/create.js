@@ -16,6 +16,7 @@ import { attachMentions } from '../components/mentions.js';
 import { toggle, PRIVACY } from '../components/postedit.js';
 import { saveDraft, listDrafts, deleteDraft, getDraft, countDrafts } from '../drafts.js';
 import { openComposer as openStoryComposer } from '../components/stories.js';
+import { willAsk, askedBefore, noteAsked, askTip, cameraError } from '../camaccess.js';
 
 const BGS = ['violet', 'rose', 'ocean', 'soleil', 'menthe', 'nuit', 'feu', 'ciel'];
 const MAX_PHOTOS = 20;
@@ -348,6 +349,9 @@ export async function createView(ctx) {
       const my = ++opening;
       videoTrack?.stop();
       videoTrack = null;
+      // Le navigateur va-t-il poser la question ? Demandé sans l'attendre : la caméra s'ouvre aussitôt
+      const asking = willAsk({ audio: !micTrack });
+      const t0 = performance.now();
       try {
         const video = {
           // Format demandé « à l'horizontale » (1920 × 1080) : téléphone tenu droit, l'image arrive en
@@ -360,6 +364,7 @@ export async function createView(ctx) {
           ...(lens === 'ultra' && lenses?.ultra ? { deviceId: { exact: lenses.ultra.deviceId } } : { facingMode: facing }),
         };
         const s = await navigator.mediaDevices.getUserMedia({ video, audio: micTrack ? false : { echoCancellation: true, noiseSuppression: true } });
+        const took = performance.now() - t0;
         if (my !== opening || closed) return s.getTracks().forEach((t) => t.stop());
         videoTrack = s.getVideoTracks()[0];
         if (!micTrack) micTrack = s.getAudioTracks()[0] || null;
@@ -372,6 +377,8 @@ export async function createView(ctx) {
         flashBtn.hidden = !caps.torch;
         torch = false;
         flashBtn.classList.remove('on');
+        // Le téléphone a reposé la question : on montre où la régler une fois pour toutes
+        if (noteAsked(await askedBefore(asking), took) && !closed && !rec && !el.querySelector('.cam-tip')) el.append(askTip());
         if (!lenses) lenses = await findLenses();
         setZoom(zoomTo ?? (lens === 'ultra' ? 0.5 : 1));
       } catch (err) {
@@ -383,7 +390,11 @@ export async function createView(ctx) {
         }
         status.hidden = false;
         recordBtn.disabled = true;
-        status.replaceChildren(icon('videoOff'), h('p', null, err?.name === 'NotAllowedError' ? 'Autorise la caméra et le micro pour filmer, ou importe une vidéo.' : 'Aucune caméra disponible : importe une vidéo depuis ton appareil.'), h('button', { type: 'button', class: 'btn btn-primary', onclick: () => fileInput.click() }, 'Importer'));
+        // Refusée : « Réessayer » recharge la page (Safari repose alors la question). Occupée par une
+        // autre appli : on rouvre simplement la caméra.
+        const why = cameraError(err);
+        const retry = why.denied || why.busy ? h('button', { type: 'button', class: 'btn btn-primary', onclick: () => (why.denied ? location.reload() : openCamera()) }, 'Réessayer') : null;
+        status.replaceChildren(icon('videoOff'), h('b', null, why.title), h('p', null, why.text || 'Importe une vidéo depuis ton appareil.'), h('div', { class: 'cam-status-actions' }, retry, h('button', { type: 'button', class: `btn ${retry ? 'btn-ghost' : 'btn-primary'}`, onclick: () => fileInput.click() }, 'Importer')));
       }
     }
 
@@ -553,6 +564,7 @@ export async function createView(ctx) {
 
     function startRec() {
       if (!videoTrack) return;
+      el.querySelector('.cam-tip')?.remove(); // l'astuce reviendra à la prochaine question
       if (!rec) {
         const mime = recorderMime();
         if (mime === null) return toast('Ce navigateur ne sait pas enregistrer de vidéo : importe-en une.', 'error');

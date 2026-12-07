@@ -1176,9 +1176,6 @@ export function verticalFeed({ load, initial = [], more: initialMore = true, sta
   };
 }
 
-// Vidéo déjà téléchargée (enregistrement immédiat), sinon null
-export const downloadedBlob = (post) => (post.video ? videoBlob(post.video) : null);
-
 // Ouvrir une liste de publications en plein écran (profil, hashtag, son, recherche…)
 export function openViewer(posts, { startId = null, load = null, more = false, title = '' } = {}) {
   const state = { posts, startId, load, more, title };

@@ -256,7 +256,13 @@ module.exports = function messageRoutes(ctx) {
   r.get('/conversations/:username', async (req, res) => {
     const other = await findUser(req.params.username);
     const me = req.user.id;
-    await touchPresence(ctx, me);
+    // « peek » : lecture d'avance par l'application (conversation pas encore ouverte). Rien n'est
+    // marqué comme lu, la présence n'est pas touchée et les félicitations restent à montrer.
+    const peek = req.query.peek === '1';
+    // « open » : ouverture d'une conversation affichée d'avance : flamme et félicitations aussi
+    // quand aucun nouveau message n'est arrivé depuis la lecture d'avance
+    const opening = req.query.open === '1';
+    if (!peek) await touchPresence(ctx, me);
     const before = intParam(req.query.before);
     const after = intParam(req.query.after);
     const since = intParam(req.query.since);
@@ -275,7 +281,9 @@ module.exports = function messageRoutes(ctx) {
            ORDER BY id DESC LIMIT ?`,
           me, other.id, other.id, me, before, before, limit,
         );
-    const { changes } = await db.run('UPDATE messages SET read_at = ? WHERE sender_id = ? AND recipient_id = ? AND read_at IS NULL', Date.now(), other.id, me);
+    const { changes } = peek
+      ? { changes: 0 }
+      : await db.run('UPDATE messages SET read_at = ? WHERE sender_id = ? AND recipient_id = ? AND read_at IS NULL', Date.now(), other.id, me);
     if (changes) {
       await pushCounters(ctx, me);
       ctx.hub.send(other.id, 'read', { by: me });
@@ -300,9 +308,9 @@ module.exports = function messageRoutes(ctx) {
         );
     // Flamme (🔥) : à l'ouverture de la conversation, et quand de nouveaux messages arrivent ;
     // félicitations (palier, flamme rallumée) une seule fois chacune
-    const wantFlame = !before && !(after && !rows.length);
+    const wantFlame = !before && !(after && !rows.length && !opening);
     const streak = wantFlame ? (await streaksFor(ctx, me, [other.id])).get(other.id) || null : undefined;
-    const celebration = streak ? await celebrate(ctx, me, other.id, streak) : null;
+    const celebration = streak && !peek ? await celebrate(ctx, me, other.id, streak) : null;
     const blockedByMe = Boolean(await db.get('SELECT 1 FROM blocks WHERE blocker_id = ? AND blocked_id = ?', me, other.id));
     const blockedMe = Boolean(await db.get('SELECT 1 FROM blocks WHERE blocker_id = ? AND blocked_id = ?', other.id, me));
     const online = !blockedMe && (await onlineSet(ctx, [other.id])).has(other.id);

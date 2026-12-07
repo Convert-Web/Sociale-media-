@@ -31,10 +31,3 @@ export function sensitive(content, labels, { mine = false, extra = null } = {}) 
   show.addEventListener('click', () => wrap.querySelector('.sensitive-content').removeAttribute('aria-hidden'));
   return wrap;
 }
-
-// Après un envoi : prévenir l'auteur que son texte est masqué et transmis à l'équipe de modération.
-export function flaggedNotice(item) {
-  if (item?.flagged) {
-    toast('Envoyé, mais masqué derrière un avertissement : ces propos ont été transmis à l’équipe de modération.', 'error');
-  }
-}

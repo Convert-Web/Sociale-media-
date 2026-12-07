@@ -62,11 +62,6 @@ export function syncThemeColor() {
   for (const m of document.querySelectorAll('meta[name="theme-color"]')) m.content = t === 'dark' ? '#0b0a10' : '#f6f4f0';
 }
 
-export function clear(el) {
-  while (el.firstChild) el.firstChild.remove();
-  return el;
-}
-
 export function icon(name, cls = '') {
   const span = document.createElement('span');
   span.className = `icon ${cls}`.trim();
@@ -79,9 +74,7 @@ export function icon(name, cls = '') {
 // ---------------------------------------------------------------------------
 const dateFmt = new Intl.DateTimeFormat('fr-FR', { day: 'numeric', month: 'short' });
 const dateFmtY = new Intl.DateTimeFormat('fr-FR', { day: 'numeric', month: 'short', year: 'numeric' });
-const fullFmt = new Intl.DateTimeFormat('fr-FR', { dateStyle: 'full', timeStyle: 'short' });
 const timeFmt = new Intl.DateTimeFormat('fr-FR', { hour: '2-digit', minute: '2-digit' });
-const monthFmt = new Intl.DateTimeFormat('fr-FR', { month: 'long', year: 'numeric' });
 
 // Dates relatives, toujours au même format court : « à l’instant », « 5 min », « 3 h », « 2 j »,
 // « 3 sem. », puis la date (« 12 nov. », « 12 nov. 2024 »)
@@ -97,9 +90,7 @@ export function timeAgo(ts) {
 }
 // « de Paul », « d’Alice » (élision devant une voyelle ou un h)
 export const deName = (name) => (/^[aeiouyhàâäéèêëîïôöùûüœæ]/i.test(String(name || '').trim()) ? `d’${name}` : `de ${name}`);
-export const fullDate = (ts) => fullFmt.format(new Date(ts));
 export const clock = (ts) => timeFmt.format(new Date(ts));
-export const monthYear = (ts) => monthFmt.format(new Date(ts));
 export function dayLabel(ts) {
   const d = new Date(ts);
   const today = new Date();
@@ -212,16 +203,6 @@ export function avatar(user, size = '', { presence = false, live = false } = {})
 // Badge « Compte vérifié » (attribué par l'administration)
 export function verifiedMark() {
   return h('span', { class: 'verified', title: 'Compte vérifié', 'aria-label': 'Compte vérifié' }, icon('verified'));
-}
-
-export function nameLine(user, { link = true } = {}) {
-  const parts = [
-    h('b', null, user.displayName),
-    user.verified ? verifiedMark() : null,
-  ];
-  return link
-    ? h('a', { href: `/@${user.username}`, class: 'name-line' }, parts)
-    : h('span', { class: 'name-line' }, parts);
 }
 
 // Toucher simple (action habituelle) et double-toucher (aimer), comme sur les grands réseaux.
@@ -442,27 +423,6 @@ export function lightbox(src) {
   leave = openLayer(close);
 }
 
-// Squelettes de chargement : grille de vidéos
-export function skeletonGrid(n = 9) {
-  return h('div', { class: 'grid', 'aria-hidden': 'true' }, Array.from({ length: n }, () => h('div', { class: 'tile sk' })));
-}
-
-// Squelettes de chargement (plus élégants qu'une roue)
-export function skeletonPosts(n = 3) {
-  return h(
-    'div',
-    { class: 'skeletons', 'aria-hidden': 'true' },
-    Array.from({ length: n }, (_, i) =>
-      h(
-        'div',
-        { class: 'sk-card' },
-        h('i', { class: 'sk sk-avatar' }),
-        h('div', { class: 'sk-main' }, h('i', { class: 'sk', style: { width: '42%' } }), h('i', { class: 'sk', style: { width: '92%' } }), h('i', { class: 'sk', style: { width: i % 2 ? '64%' : '78%' } }), i === 0 ? h('i', { class: 'sk sk-media' }) : null),
-      ),
-    ),
-  );
-}
-
 let openMenu = null;
 let menuLeave = null;
 let menuDismiss = null;
@@ -603,8 +563,6 @@ export async function shrinkImage(file, maxDim = 1600, quality = 0.85) {
   bitmap.close?.();
   return blob ? new File([blob], 'photo.jpg', { type: 'image/jpeg' }) : file;
 }
-
-export const TOO_BIG_GIF = 4 * 1024 * 1024;
 
 // Logo d'AURUM, petite version (un dégradé propre à chaque logo :
 // un dégradé défini dans un élément masqué ne s'afficherait pas ailleurs)
