@@ -150,6 +150,12 @@ html.feed-mode body {
   background: #000;
   overscroll-behavior: none;
 }
+/* Écran de démarrage avant une page noire (js/boot.js) : noir lui aussi */
+html.boot-dark,
+html.boot-dark body,
+:root.boot-dark .status-band {
+  background: #000;
+}
 a {
   color: inherit;
   text-decoration: none;
@@ -8117,7 +8123,7 @@ body.has-player .main {
 /* ===========================================================================
    Page d'entrée (visiteur sans compte) : créer un compte ou se connecter
    =========================================================================== */
-/* Page d'entrée : noir uni, le logo, une phrase, un seul bouton */
+/* Page d'entrée : les vraies vidéos d'AURUM en éventail, une phrase, un seul bouton */
 .land {
   min-height: var(--app-h);
   display: flex;
@@ -8125,8 +8131,13 @@ body.has-player .main {
   padding: calc(var(--safe-t) + 18px) 24px calc(var(--safe-b) + 22px);
   background: #000;
   color: #fff;
+  /* Cartes du bord : coupées par l'écran, jamais de défilement sur le côté */
+  overflow-x: hidden;
+  overflow-x: clip;
 }
 .land-top {
+  position: relative;
+  z-index: 2;
   display: flex;
   align-items: center;
   gap: 10px;
@@ -8137,13 +8148,203 @@ body.has-player .main {
   font-weight: 800;
   letter-spacing: 0.02em;
 }
-.land-main {
+.land-body {
   flex: 1;
   display: flex;
   flex-direction: column;
   justify-content: flex-end;
-  gap: 14px;
-  padding: 40px 0 32px;
+}
+/* Le mur : toute la place libre au-dessus du texte, bord à bord */
+.land-wall {
+  position: relative;
+  flex: 1 1 0;
+  min-height: 150px;
+  margin: 6px -24px 0;
+  container: land-wall / size;
+  pointer-events: none;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+.land-wall[hidden] {
+  display: none;
+}
+.land-stage {
+  position: absolute;
+  inset: 0;
+}
+/* Une carte par vidéo : taille, place et inclinaison données par sa position dans l'éventail */
+.land-card {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  height: var(--ch);
+  aspect-ratio: 9 / 16;
+  translate: calc(-50% + var(--cx)) calc(-50% + var(--cy));
+  rotate: var(--cr);
+  z-index: var(--cz);
+  container-type: inline-size;
+  animation: land-float var(--ct) ease-in-out var(--cp) infinite alternate;
+}
+.land-c {
+  --ch: 90%;
+  --cx: 0%;
+  --cy: 0%;
+  --cr: -2deg;
+  --cz: 3;
+  --ct: 6.4s;
+  --cp: -1.2s;
+  --cd: 0.16s;
+}
+.land-l {
+  --ch: 72%;
+  --cx: -80%;
+  --cy: 5%;
+  --cr: -9deg;
+  --cz: 2;
+  --ct: 5.6s;
+  --cp: -3.1s;
+  --cd: 0.08s;
+}
+.land-r {
+  --ch: 72%;
+  --cx: 80%;
+  --cy: -4%;
+  --cr: 8deg;
+  --cz: 2;
+  --ct: 6s;
+  --cp: -0.4s;
+  --cd: 0.11s;
+}
+.land-fl {
+  --ch: 56%;
+  --cx: -176%;
+  --cy: -10%;
+  --cr: -15deg;
+  --cz: 1;
+  --ct: 7s;
+  --cp: -2.2s;
+  --cd: 0s;
+}
+.land-fr {
+  --ch: 56%;
+  --cx: 176%;
+  --cy: 10%;
+  --cr: 14deg;
+  --cz: 1;
+  --ct: 6.6s;
+  --cp: -4s;
+  --cd: 0.03s;
+}
+@container land-wall (max-aspect-ratio: 7 / 5) {
+  .land-fl,
+  .land-fr {
+    display: none;
+  }
+}
+/* Mur presque carré (grand téléphone) : les cartes de côté se rapprochent pour rester entières */
+@container land-wall (max-aspect-ratio: 6 / 5) {
+  .land-l {
+    --cx: -68%;
+    --ch: 66%;
+  }
+  .land-r {
+    --cx: 68%;
+    --ch: 66%;
+  }
+}
+@keyframes land-float {
+  from {
+    transform: translateY(-1.8%) rotate(-0.8deg);
+  }
+  to {
+    transform: translateY(1.8%) rotate(0.8deg);
+  }
+}
+.land-shot {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  border-radius: 22px;
+  border-radius: clamp(16px, 12cqw, 28px);
+  overflow: hidden;
+  background: #1c1a24;
+  box-shadow: 0 0 0 3px #000;
+  opacity: 0;
+  transform: translateY(30%) scale(0.9);
+  transition:
+    opacity 0.25s ease var(--cd),
+    transform 0.9s cubic-bezier(0.18, 0.9, 0.24, 1.12) var(--cd);
+}
+.land-card.in .land-shot {
+  opacity: 1;
+  transform: none;
+}
+.land-shot img,
+.land-shot video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.land-shot video {
+  opacity: 0;
+  transition: opacity 0.5s ease;
+}
+.land-shot.playing video {
+  opacity: 1;
+}
+/* Autocollant : l'émoji de la publication, posé sur un coin de la carte */
+.land-emoji {
+  position: absolute;
+  z-index: 1;
+  font-size: 40px;
+  font-size: 25cqw;
+  line-height: 1;
+  rotate: -12deg;
+  scale: 0;
+  transition: scale 0.5s cubic-bezier(0.2, 1.6, 0.4, 1) calc(var(--cd) + 0.55s);
+}
+.land-card.in .land-emoji {
+  scale: 1;
+}
+.land-c .land-emoji {
+  top: -5%;
+  left: -14%;
+}
+.land-l .land-emoji {
+  top: 5%;
+  left: 9%;
+  rotate: 10deg;
+}
+.land-r .land-emoji {
+  top: 5%;
+  right: 9%;
+  rotate: 14deg;
+}
+@media (prefers-reduced-motion: reduce) {
+  .land-card {
+    animation: none;
+  }
+  .land-shot {
+    transform: none;
+    transition: opacity 0.3s ease;
+  }
+  .land-emoji {
+    transition: none;
+  }
+}
+.land-copy {
+  position: relative;
+  z-index: 2;
+}
+.land-main {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 22px 0 26px;
 }
 .land h1 {
   font-family: var(--font-display);
@@ -8151,6 +8352,10 @@ body.has-player .main {
   line-height: 1.04;
   letter-spacing: -0.03em;
   font-weight: 700;
+}
+.land h1 span {
+  display: block;
+  text-wrap: balance;
 }
 .land-sub {
   max-width: 24em;
@@ -8162,14 +8367,15 @@ body.has-player .main {
   display: grid;
   gap: 16px;
 }
+/* Le bouton : l'or d'AURUM */
 .land-primary {
   min-height: 54px;
   font-size: 17px;
-  background: #fff;
+  background: #ffd84d;
   color: #0b0a10;
 }
 .land-primary:hover {
-  background: #ececf0;
+  background: #ffe37a;
 }
 .land-login {
   text-align: center;
@@ -8191,20 +8397,53 @@ body.has-player .main {
   text-decoration: underline;
   text-underline-offset: 2px;
 }
-/* Ordinateur : une colonne au centre de l'écran */
-@media (min-width: 900px) {
-  .land {
-    align-items: center;
-    justify-content: center;
-  }
-  .land-top,
-  .land-main,
-  .land-cta {
-    width: min(100%, 420px);
+/* Petits téléphones : le texte un peu plus serré, le mur garde de la place */
+@media (max-width: 899px) and (max-height: 700px) {
+  .land h1 {
+    font-size: clamp(30px, 9vw, 40px);
   }
   .land-main {
-    flex: 0 1 auto;
-    padding: 56px 0 36px;
+    gap: 10px;
+    padding: 16px 0 20px;
+  }
+  .land-cta {
+    gap: 12px;
+  }
+}
+/* Ordinateur : l'éventail à gauche, le texte et le bouton à droite */
+@media (min-width: 900px) {
+  .land {
+    padding: 28px clamp(28px, 5vw, 72px) 32px;
+  }
+  .land-top,
+  .land-body {
+    width: min(100%, 1200px);
+    margin: 0 auto;
+  }
+  .land-body {
+    flex-direction: row;
+    align-items: center;
+    justify-content: center;
+    gap: clamp(48px, 6vw, 96px);
+  }
+  .land-wall {
+    flex: 1 1 0;
+    min-width: 0;
+    min-height: 0;
+    margin: 0;
+    container: land-wall / inline-size;
+  }
+  .land-stage {
+    position: relative;
+    inset: auto;
+    height: min(74vh, 640px);
+    height: min(74vh, 640px, 74cqw);
+  }
+  .land-copy {
+    flex: 0 0 420px;
+  }
+  .land-main {
+    padding: 0 0 32px;
   }
 }
 

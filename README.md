@@ -49,7 +49,7 @@ discrète autour des lettres et des icônes. Titres en Bricolage Grotesque, text
 | **Studio créateur** | Vues, temps regardé, J'aime, commentaires, nouveaux abonnés et diamants sur 7, 28 ou 60 jours, graphique jour par jour avec tableau, meilleures vidéos, derniers LIVE. |
 | **Confidentialité, sécurité** | Compte privé, vidéos aimées visibles ou non, blocages, filtre automatique des propos (refus ou avertissement + signalement), export des données (RGPD), suppression du compte, mots de passe chiffrés (scrypt), sessions httpOnly, protection CSRF, limitation des tentatives, CSP stricte, vérification binaire des fichiers, âge minimal de 13 ans. Un compte par numéro de téléphone (seule une empreinte est gardée ; vérification par SMS possible). Fichiers des vidéos privées réservés à ceux qui peuvent les voir, y compris par les sons. Vues, partages et temps regardé impossibles à gonfler par des appels répétés. |
 | **Administration** | Vue d'ensemble (comptes, vidéos, vues, LIVE, ventes, espace vidéo), signalements (supprimer, arrêter un LIVE, suspendre), comptes (badge vérifié, suspension, administrateurs), publications, audience sans cookie, informations légales, contenu de démonstration, erreurs des navigateurs. |
-| **Page d'entrée** | Sans compte, on arrive d'abord sur une page d'entrée (« Créer un compte », « J'ai déjà un compte ») : le fil, l'Actu, les profils et les liens partagés sont réservés aux membres. Un lien partagé est gardé en mémoire (« Connecte-toi pour voir la vidéo de @… ») et s'ouvre juste après la connexion ou l'inscription. L'aide et les pages légales restent ouvertes. |
+| **Page d'entrée** | Sans compte, on arrive d'abord sur une page d'entrée (« Créer un compte », « Déjà inscrit ? Se connecter ») : le fil, l'Actu, les profils et les liens partagés sont réservés aux membres. En haut, les vraies vidéos publiques d'AURUM en éventail, qui arrivent puis flottent doucement, avec l'émoji de chaque publication en autocollant ; celle du milieu joue en boucle, sans le son, sur un bon réseau (vidéo de 10 Mo au plus, téléchargée par morceaux comme dans le fil, arrêtée dès qu'on quitte la page), sinon son image ; rien ne bouge si le téléphone demande moins d'animations. Bouton couleur or ; sur ordinateur, l'éventail à gauche et le texte à droite. L'écran de démarrage est noir lui aussi (comme avant le fil), sans éclair clair. Un lien partagé est gardé en mémoire (« Connecte-toi pour voir la vidéo de @… ») et s'ouvre juste après la connexion ou l'inscription. L'aide et les pages légales restent ouvertes. |
 | **Application** | Thème clair / sombre (fil toujours sombre), installable (icônes, plein écran), **mises à jour automatiques** (nouvelle version cherchée toutes les minutes et à chaque réponse du serveur, téléchargée en arrière-plan, mise en place d'un bloc quand l'application passe en arrière-plan, à l'ouverture ou au changement d'écran ; jamais pendant un envoi, à la caméra, en LIVE ou pendant qu'on écrit), pages légales (mentions, CGU, CGV des pièces, confidentialité), aide et règles de la communauté. |
 
 ## Qualité, sécurité, conformité
@@ -188,7 +188,7 @@ dimensionnés pour une communauté qui démarre :
 npm test
 ```
 
-132 tests d'intégration (vrai serveur, base temporaire) couvrent :
+135 tests d'intégration (vrai serveur, base temporaire) couvrent :
 
 - **Comptes** : inscription (âge, mot de passe, conditions, numéro de téléphone, code SMS), connexion,
   blocage après des essais ratés, mot de passe oublié, export des données, suppression du compte.
@@ -213,6 +213,8 @@ npm test
 - **Tout prêt d'avance** : conversation lue d'avance ni marquée comme lue ni privée de ses
   félicitations, puis lue à son ouverture ; réponses gardées servies une fois par écran, relues au
   serveur ensuite, oubliées quand une action les rend périmées (et seulement celles-là).
+- **Page d'entrée** : vidéos montrées (avec une image, 5 au plus, une vidéo légère au milieu) et
+  émoji choisi comme autocollant (drapeaux, teintes et familles compris ; jamais ©, ® ou ™).
 
 ## Architecture
 

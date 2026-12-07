@@ -86,7 +86,7 @@ configureKeep({ ttl: ttlOf, onWrite });
 // Photos et vidéos de ce qui vient d'être lu : sur un bon réseau seulement (Wi-Fi, 4G, 5G ; réseau
 // inconnu comme sur iPhone), et une fois les textes du tour arrivés
 // ---------------------------------------------------------------------------
-function goodNetwork() {
+export function goodNetwork() {
   const c = navigator.connection;
   if (!c) return true;
   return !c.saveData && !/(^|-)2g$|^3g$/.test(c.effectiveType || '') && !(c.downlink > 0 && c.downlink < 2);
