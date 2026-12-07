@@ -84,6 +84,13 @@ discrète autour des lettres et des icônes. Titres en Bricolage Grotesque, text
   ouverte (commentaires, partage, menu, stories, photo agrandie), une à une, sans entrée
   d'historique fantôme ; copie des liens possible même dans les navigateurs intégrés aux autres
   applications (sinon le lien s'affiche, prêt à copier).
+- **Accès à la caméra** : la question « Autoriser ? » vient du navigateur, qui seul peut la retenir
+  (Chrome le fait après « Autoriser » ; Safari la repose tant que le site est sur « Demander »,
+  et Apple ne garde pas la réponse d'une appli ajoutée à l'écran d'accueil). Quand le téléphone
+  la repose, la caméra et le LIVE proposent une fois « Règle-la une fois pour toutes », avec les
+  étapes exactes de l'appareil (Safari, écran d'accueil de l'iPhone, Chrome sur Android) ; accès
+  refusé ou caméra prise par une autre appli : message clair et « Réessayer ». Question reprise
+  dans l'Aide.
 - **Données personnelles** : politique de confidentialité (RGPD) complète, CGU, CGV, mentions
   légales (informations de l'éditeur à saisir dans Administration → Légal), bannière cookies
   (refuser aussi simple qu'accepter), mesure d'audience anonyme sans cookie.
@@ -168,7 +175,7 @@ dimensionnés pour une communauté qui démarre :
 npm test
 ```
 
-118 tests d'intégration (vrai serveur, base temporaire) couvrent :
+123 tests d'intégration (vrai serveur, base temporaire) couvrent :
 
 - **Comptes** : inscription (âge, mot de passe, conditions, numéro de téléphone, code SMS), connexion,
   blocage après des essais ratés, mot de passe oublié, export des données, suppression du compte.
@@ -188,7 +195,8 @@ npm test
 - **Sécurité, téléphone** : en-têtes identiques sur Vercel et sur le serveur, écritures venues d'un
   autre site, adresses internes refusées (notifications), clé de la tâche planifiée ; bouton retour
   (fenêtres empilées, fermeture par la croix, navigation dans la foulée, envoi en cours) dans un faux
-  navigateur dont l'historique se comporte comme le vrai.
+  navigateur dont l'historique se comporte comme le vrai ; accès à la caméra (question reposée ou
+  retenue, étapes selon l'appareil, accès refusé ou caméra occupée).
 
 ## Architecture
 

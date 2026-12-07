@@ -6,6 +6,7 @@ import { api, enc } from '../api.js';
 import { store } from '../store.js';
 import { goBack } from '../router.js';
 import { h, icon, avatar, short, num, toast, emptyState, spinner, verifiedMark, duration, shareLink, plural, confirmDialog } from '../dom.js';
+import { willAsk, askedBefore, noteAsked, askTip, cameraError } from '../camaccess.js';
 
 const coinsLabel = (n) => plural(n, 'pièce', 'pièces');
 const viewersLabel = (n) => `${short(n)} ${n > 1 ? 'spectateurs' : 'spectateur'}`;
@@ -375,10 +376,13 @@ async function hostView(ctx) {
   const status = h('div', { class: 'live-status' }, spinner(), h('span', null, 'Ouverture de la caméra…'));
   async function openCamera() {
     stream?.getTracks().forEach((t) => t.stop());
+    const asking = willAsk(); // la question va-t-elle être posée ? (sans l'attendre)
+    const t0 = performance.now();
     try {
       // Format demandé « à l'horizontale » : téléphone tenu droit, l'image arrive en portrait et entière
       // (demandée en portrait, Safari sur iPhone n'en gardait que le centre, beaucoup trop zoomé)
       stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: facing, width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } }, audio: { echoCancellation: true, noiseSuppression: true } });
+      const took = performance.now() - t0;
       // Micro coupé : il le reste avec la nouvelle caméra (sinon les spectateurs entendraient tout)
       stream.getAudioTracks().forEach((t) => (t.enabled = micOn));
       video.srcObject = stream;
@@ -391,12 +395,16 @@ async function hostView(ctx) {
           if (track) sender.replaceTrack(track).catch(() => {});
         }
       }
+      // Le téléphone a reposé la question : on montre où la régler une fois pour toutes
+      if (noteAsked(await askedBefore(asking), took) && setup.isConnected && !setup.querySelector('.cam-tip')) setup.prepend(askTip());
       return true;
     } catch (err) {
+      stream = null; // pas de LIVE avec une caméra arrêtée : « Passer en LIVE » la rouvrira
       status.hidden = false;
-      const ios = /iPhone|iPad|iPod/.test(navigator.userAgent);
-      status.replaceChildren(icon('videoOff'), h('span', null, err?.name === 'NotAllowedError' ? (ios ? 'Autorise la caméra et le micro : Réglages de l’iPhone → Safari → Caméra et Micro, puis recharge la page.' : 'Autorise la caméra et le micro (icône à gauche de l’adresse), puis recharge la page.') : 'Caméra introuvable sur cet appareil.'));
-      toast(err?.name === 'NotAllowedError' ? 'Accès à la caméra refusé' : 'Caméra introuvable', 'error');
+      const why = cameraError(err);
+      const retry = why.denied || why.busy ? h('button', { type: 'button', class: 'btn btn-primary btn-sm', onclick: () => (why.denied ? location.reload() : openCamera()) }, 'Réessayer') : null;
+      status.replaceChildren(icon('videoOff'), h('b', null, why.title), h('span', null, why.text || 'Caméra introuvable sur cet appareil.'), retry || '');
+      toast(why.denied ? 'Accès à la caméra refusé' : why.busy ? 'Caméra occupée' : 'Caméra introuvable', 'error');
       return false;
     }
   }
