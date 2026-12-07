@@ -244,5 +244,3 @@ function deleteAccount() {
     },
   }, h('p', null, 'Tes vidéos, commentaires, messages, abonnements et pièces seront effacés définitivement. Cette action est irréversible.'), h('label', { class: 'field' }, h('span', null, 'Confirme avec ton mot de passe'), pw), go));
 }
-
-export const noBlocked = () => emptyState('ban', 'Aucun compte bloqué', null);

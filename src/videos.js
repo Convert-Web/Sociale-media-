@@ -73,8 +73,6 @@ async function removeVideo(ctx, id) {
 // que leur auteur ne les supprime pas. Avec une durée (VIDEO_TTL_HOURS), la publication et la vidéo
 // sont effacées définitivement à son terme. Vérifié au plus une fois par minute.
 const ttlMs = (ctx) => (ctx.config.videoTtlHours > 0 ? ctx.config.videoTtlHours * 3600 * 1000 : 0);
-// Publications vidéo plus récentes que cette date : encore en ligne (0 : toutes)
-const liveSince = (ctx) => (ttlMs(ctx) ? Date.now() - ttlMs(ctx) : 0);
 const lastPurge = new WeakMap();
 async function purgeExpired(ctx, { force = false } = {}) {
   const now = Date.now();
@@ -292,4 +290,4 @@ function dmVideoHandler(ctx) {
   };
 }
 
-module.exports = { purgeExpired, expiresAt, liveSince, CHUNK, maxBytes, PER_DAY, MAX_OPEN, PENDING_VIDEOS, unused, TYPES, newId, videoUrl, idFromUrl, looksLikeVideo, storageUsed, cleanup, removeVideo, videoHandler, dmVideoHandler, dmVideoUrl, dmPosterUrl };
+module.exports = { purgeExpired, expiresAt, CHUNK, maxBytes, PER_DAY, MAX_OPEN, PENDING_VIDEOS, unused, TYPES, newId, videoUrl, idFromUrl, looksLikeVideo, storageUsed, cleanup, removeVideo, videoHandler, dmVideoHandler, dmVideoUrl, dmPosterUrl };

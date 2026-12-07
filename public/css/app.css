@@ -30,9 +30,7 @@
   --line: #e3dfd6;
   --primary: #5b3cf0; /* texte violet lisible (AA) sur les fonds clairs */
   --primary-fill: #6a4cff;
-  --primary-2: #5a3bf0;
   --on-primary: #ffffff;
-  --accent: #ff3d7f;
   --heart: #ff2d6b;
   --live: #ff2e63;
   --sun: #ffd84d;
@@ -48,8 +46,6 @@
   --shadow: 0 14px 40px rgba(28, 22, 58, 0.12);
   --shadow-sm: 0 2px 10px rgba(28, 22, 58, 0.06);
   --radius: 14px;
-  --radius-lg: 22px;
-  --radius-xl: 28px;
   --squircle: 34%;
   --nav-h: 62px;
   --tab-h: calc(var(--nav-h) + 22px);
@@ -82,7 +78,6 @@
   --lvl-diamant: #5cc8ff;
     --line: #272433;
     --primary: #8c70ff;
-    --primary-2: #9d85ff;
     --chart: #9d85ff;
     --warn: #f5b13d;
     --glass: #181620;
@@ -111,7 +106,6 @@
   --lvl-diamant: #5cc8ff;
   --line: #272433;
   --primary: #8c70ff;
-  --primary-2: #9d85ff;
   --chart: #9d85ff;
   --warn: #f5b13d;
   --glass: #181620;
@@ -617,8 +611,7 @@ input[type='range'] {
 /* ---------------------------------------------------------------------------
    Coquille : dock flottant en verre (téléphone), panneau latéral (ordinateur)
    --------------------------------------------------------------------------- */
-.brand-name,
-.wordmark-name {
+.brand-name {
   font-family: var(--font-display);
 }
 .shell {
@@ -2085,7 +2078,7 @@ input[type='range'] {
 @media (min-width: 1000px) {
   .sheet-backdrop.side {
     left: auto;
-    width: var(--side-panel, 420px);
+    width: 420px;
     background: none;
   }
   .sheet.side {
@@ -2093,7 +2086,7 @@ input[type='range'] {
     right: 0;
     bottom: 0;
     left: auto;
-    width: var(--side-panel, 420px);
+    width: 420px;
     margin-left: 0;
     height: var(--app-h);
     max-height: none;
@@ -2116,7 +2109,7 @@ input[type='range'] {
     animation: none;
   }
   body.side-open .shell.is-feed .main {
-    margin-right: var(--side-panel, 420px);
+    margin-right: 420px;
     transition: margin-right 0.26s;
   }
 }
@@ -2375,7 +2368,7 @@ input[type='range'] {
 #toasts {
   position: fixed;
   z-index: 200;
-  top: calc(12px + var(--safe-t) + var(--dock-h, 0px));
+  top: calc(12px + var(--safe-t));
   transition: top 0.2s;
   left: 50%;
   transform: translateX(-50%);
@@ -9829,7 +9822,7 @@ body.has-player .main {
   place-items: center;
   padding: 24px;
   background: var(--bg);
-  color: var(--text);
+  color: var(--fg);
   touch-action: auto;
 }
 .rc-stage {

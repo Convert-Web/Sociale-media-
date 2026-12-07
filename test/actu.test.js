@@ -66,10 +66,7 @@ after(async () => {
   feeds.close();
 });
 
-test('lecteurs intégrés et protection contre les adresses internes', async () => {
-  assert.equal(journal.embedFor('https://youtu.be/dQw4w9WgXcQ').embedUrl, 'https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ');
-  assert.equal(journal.embedFor('https://open.spotify.com/episode/4rOoJ6Egrf8K2IrywzwOMk').kind, 'podcast');
-  assert.equal(journal.embedFor('https://www.exemple.fr/article'), null);
+test('protection contre les adresses internes', async () => {
   process.env.VIBZ_ALLOW_LOCAL_FETCH = '0';
   await assert.rejects(journal.safeFetch(`${F}/feed.xml`), /non autorisée/);
   await assert.rejects(journal.safeFetch('file:///etc/passwd'), /http/);

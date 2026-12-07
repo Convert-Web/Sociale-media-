@@ -119,104 +119,6 @@ const lighter = (u) => u.replace(/^(https:\/\/cdn\.mos\.cms\.futurecdn\.net\/[\w
 const httpsOnly = (u) => (typeof u === 'string' && /^https?:\/\//i.test(u.trim()) ? lighter(u.trim().replace(/^http:\/\//i, 'https://')) : null);
 
 // ---------------------------------------------------------------------------
-// Lecteurs intégrés : YouTube, Vimeo, Dailymotion, Spotify, Apple Podcasts, SoundCloud, Deezer
-// ---------------------------------------------------------------------------
-function embedFor(raw) {
-  let u;
-  try {
-    u = new URL(raw);
-  } catch {
-    return null;
-  }
-  const host = u.hostname.replace(/^www\.|^m\./, '');
-  let m;
-  if (host === 'youtu.be' && (m = /^\/([\w-]{11})/.exec(u.pathname))) return { kind: 'video', embedUrl: `https://www.youtube-nocookie.com/embed/${m[1]}`, image: `https://i.ytimg.com/vi/${m[1]}/hqdefault.jpg` };
-  if (host === 'youtube.com' || host === 'music.youtube.com') {
-    const id = u.searchParams.get('v') || (/^\/(?:shorts|live|embed)\/([\w-]{11})/.exec(u.pathname) || [])[1];
-    if (id && /^[\w-]{11}$/.test(id)) return { kind: 'video', embedUrl: `https://www.youtube-nocookie.com/embed/${id}`, image: `https://i.ytimg.com/vi/${id}/hqdefault.jpg` };
-  }
-  if (host === 'vimeo.com' && (m = /^\/(\d+)/.exec(u.pathname))) return { kind: 'video', embedUrl: `https://player.vimeo.com/video/${m[1]}` };
-  if ((host === 'dailymotion.com' || host === 'dai.ly') && (m = /(?:\/video\/|^\/)([a-z0-9]+)/i.exec(u.pathname))) return { kind: 'video', embedUrl: `https://www.dailymotion.com/embed/video/${m[1]}` };
-  if (host === 'open.spotify.com' && (m = /^\/(?:intl-\w+\/)?(episode|show|track|album|playlist)\/(\w+)/.exec(u.pathname))) return { kind: 'podcast', embedUrl: `https://open.spotify.com/embed/${m[1]}/${m[2]}` };
-  if (host === 'podcasts.apple.com' && /\/podcast\//.test(u.pathname)) return { kind: 'podcast', embedUrl: `https://embed.podcasts.apple.com${u.pathname}${u.search}` };
-  if (host === 'soundcloud.com' && u.pathname.split('/').filter(Boolean).length >= 2) return { kind: 'podcast', embedUrl: `https://w.soundcloud.com/player/?url=${encodeURIComponent(u.origin + u.pathname)}&color=%236c4dff&visual=true` };
-  if (host === 'deezer.com' && (m = /\/(episode|show|track|album|playlist)\/(\d+)/.exec(u.pathname))) return { kind: 'podcast', embedUrl: `https://widget.deezer.com/widget/auto/${m[1]}/${m[2]}` };
-  if (/\.(mp3|m4a|aac|ogg|opus)(\?|$)/i.test(u.pathname)) return { kind: 'podcast', audioUrl: u.toString() };
-  return null;
-}
-
-// ---------------------------------------------------------------------------
-// Aperçu d'un lien partagé (balises Open Graph)
-// ---------------------------------------------------------------------------
-function metaTags(html) {
-  const head = html.slice(0, 300000);
-  const out = {};
-  for (const tag of head.match(/<meta\b[^>]*>/gi) || []) {
-    const key = (/(?:property|name)\s*=\s*["']([^"']+)["']/i.exec(tag) || [])[1];
-    const val = (/content\s*=\s*["']([^"']*)["']/i.exec(tag) || [])[1];
-    if (key && val !== undefined && !(key.toLowerCase() in out)) out[key.toLowerCase()] = unescapeHtml(val);
-  }
-  out.title_tag = unescapeHtml((/<title[^>]*>([\s\S]*?)<\/title>/i.exec(head) || [])[1] || '').trim();
-  return out;
-}
-
-// Aperçus officiels (oEmbed) des grandes plateformes : titre et vignette fiables
-const OEMBED = [
-  [/(^|\.)(youtube\.com|youtu\.be)$/, (u) => `https://www.youtube.com/oembed?format=json&url=${encodeURIComponent(u)}`],
-  [/(^|\.)vimeo\.com$/, (u) => `https://vimeo.com/api/oembed.json?url=${encodeURIComponent(u)}`],
-  [/^open\.spotify\.com$/, (u) => `https://open.spotify.com/oembed?url=${encodeURIComponent(u)}`],
-  [/(^|\.)soundcloud\.com$/, (u) => `https://soundcloud.com/oembed?format=json&url=${encodeURIComponent(u)}`],
-  [/(^|\.)dailymotion\.com$/, (u) => `https://www.dailymotion.com/services/oembed?format=json&url=${encodeURIComponent(u)}`],
-];
-async function oembed(url) {
-  const host = new URL(url).hostname.replace(/^www\.|^m\./, '');
-  const entry = OEMBED.find(([re]) => re.test(host));
-  if (!entry) return null;
-  try {
-    const res = await safeFetch(entry[1](url), { accept: 'application/json', maxBytes: 200 * 1024, timeout: 5000 });
-    const d = JSON.parse(res.text);
-    return { title: d.title, author: d.author_name, image: d.thumbnail_url, provider: d.provider_name };
-  } catch {
-    return null;
-  }
-}
-
-async function previewLink(raw) {
-  const url = raw.trim();
-  const embed = embedFor(url);
-  let meta = {};
-  let finalUrl = url;
-  const oe = embed && !embed.audioUrl ? await oembed(url) : null;
-  if (oe?.title) {
-    meta = { 'og:title': oe.title, 'og:site_name': oe.author ? `${oe.author} · ${oe.provider || ''}`.replace(/ · $/, '') : oe.provider, 'og:image': oe.image };
-  } else if (!embed?.audioUrl) {
-    try {
-      const page = await safeFetch(url, { maxBytes: 800 * 1024 });
-      finalUrl = page.url;
-      meta = metaTags(page.text);
-    } catch (err) {
-      if (!embed) throw err;
-    }
-  }
-  const host = new URL(finalUrl).hostname.replace(/^www\./, '');
-  const title = plain(meta['og:title'] || meta['twitter:title'] || meta.title_tag || '', 200) || host;
-  const summary = plain(meta['og:description'] || meta['twitter:description'] || meta.description || '', 400);
-  const image = httpsOnly(embed?.image || meta['og:image'] || meta['og:image:url'] || meta['twitter:image']);
-  const ogType = (meta['og:type'] || '').toLowerCase();
-  const kind = embed?.kind || (ogType.startsWith('video') ? 'video' : ogType.includes('music') || ogType.includes('podcast') ? 'podcast' : 'article');
-  return {
-    kind,
-    url: finalUrl,
-    title,
-    summary,
-    image,
-    siteName: plain(meta['og:site_name'] || '', 60) || host,
-    embedUrl: embed?.embedUrl || null,
-    audioUrl: embed?.audioUrl || null,
-  };
-}
-
-// ---------------------------------------------------------------------------
 // Flux RSS / Atom / YouTube / podcasts
 // ---------------------------------------------------------------------------
 const parser = new XMLParser({ ignoreAttributes: false, attributeNamePrefix: '@', textNodeName: '#text', removeNSPrefix: false, processEntities: true, htmlEntities: true });
@@ -414,4 +316,4 @@ const LEGACY_TOPICS = [
 ];
 const legacyTopic = (url) => LEGACY_TOPICS.find(([re]) => re.test(url))?.[1] || null;
 
-module.exports = { lighter, KINDS, TOPICS, TOPIC_IDS, safeFetch, assertPublicUrl, previewLink, parseFeed, loadFeed, searchPodcasts, embedFor, plain, DEFAULT_SOURCES, legacyTopic };
+module.exports = { lighter, KINDS, TOPICS, TOPIC_IDS, safeFetch, assertPublicUrl, parseFeed, loadFeed, searchPodcasts, plain, DEFAULT_SOURCES, legacyTopic };
