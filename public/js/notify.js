@@ -187,7 +187,8 @@ export function playNotifSound(kind = 'notif', { force = false } = {}) {
   if (c.state === 'running') play();
   else c.resume().then(() => c.state === 'running' && play()).catch(() => {});
   try {
-    navigator.vibrate?.(kind === 'soft' ? 12 : [18, 40, 26]);
+    // Le navigateur refuse (et le signale) tant que la page n'a pas été touchée
+    if (navigator.userActivation?.hasBeenActive !== false) navigator.vibrate?.(kind === 'soft' ? 12 : [18, 40, 26]);
   } catch {
     /* pas de vibreur */
   }

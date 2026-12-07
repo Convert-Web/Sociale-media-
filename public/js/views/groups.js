@@ -61,8 +61,10 @@ function pickMembers({ title, action, exclude = new Set(), onDone }) {
       },
     }, avatar(u, 'md'), h('span', null, h('b', null, u.displayName, u.verified ? verifiedMark() : null), h('small', null, taken ? 'Déjà dans le groupe' : `@${u.username}`)), h('span', { class: 'gpick-check', 'aria-hidden': 'true' }, icon('check', 'icon-xs')));
   };
-  const show = (users, empty = null, heading = null) => {
-    list.replaceChildren(...(heading && users.length ? [h('p', { class: 'pick-head' }, heading)] : []), ...(users.length ? users.map(row) : [h('p', { class: 'pick-empty' }, empty)]));
+  // sections : [{ heading, users }] ; empty : texte quand il n'y a personne
+  const show = (sections, empty) => {
+    const parts = sections.flatMap(({ heading, users }) => (users.length ? [...(heading ? [h('p', { class: 'pick-head' }, heading)] : []), ...users.map(row)] : []));
+    list.replaceChildren(...(parts.length ? parts : [h('p', { class: 'pick-empty' }, empty)]));
     paint();
   };
   let seq = 0;
@@ -73,14 +75,18 @@ function pickMembers({ title, action, exclude = new Set(), onDone }) {
       if (!q) {
         const r = await api.get('/api/share/targets');
         if (mine !== seq) return;
-        if (r.users.length) return show(r.users, null, 'Récents et amis');
-        const s = await api.get('/api/suggestions?limit=8').catch(() => ({ users: [] }));
-        if (mine !== seq) return;
-        return show((s.users || []).slice(0, 8), 'Cherche un compte par son nom ou son @nom.', 'Suggestions');
+        let more = [];
+        if (r.users.length < 8) {
+          const s = await api.get('/api/suggestions?limit=12').catch(() => ({ users: [] }));
+          if (mine !== seq) return;
+          const known = new Set(r.users.map((u) => u.username));
+          more = (s.users || []).filter((u) => !known.has(u.username)).slice(0, 12 - r.users.length);
+        }
+        return show([{ heading: 'Récents et amis', users: r.users }, { heading: 'Suggestions', users: more }], 'Cherche un compte par son nom ou son @nom.');
       }
       const r = await api.get(`/api/search/suggest?q=${enc(q)}`);
       if (mine !== seq) return;
-      show(r.users.filter((u) => !u.me), `Aucun compte trouvé pour « ${q} ».`);
+      show([{ users: r.users.filter((u) => !u.me) }], `Aucun compte trouvé pour « ${q} ».`);
     } catch {
       if (mine === seq) show([], 'Recherche indisponible. Réessaie dans un instant.');
     }
@@ -218,6 +224,7 @@ export async function groupThread(ctx, threadHost, groupId, { loadList }) {
 
   let lastDay = '';
   let lastSender = null; // prénom affiché une fois par série de messages d'une même personne
+  let lastBubble = null; // dernière bulle de la série : la seule qui garde la photo
   let lastId = 0;
   let firstId = null;
   let seenUpTo = data.seenUpTo;
@@ -254,7 +261,10 @@ export async function groupThread(ctx, threadHost, groupId, { loadList }) {
       msgs.append(lineOf(m));
       lastSender = null;
     } else {
-      msgs.append(bubbleOf(m, m.senderId !== lastSender));
+      const cont = m.senderId === lastSender && lastBubble?.parentNode === msgs;
+      if (cont) lastBubble.classList.add('g-run');
+      lastBubble = bubbleOf(m, !cont);
+      msgs.append(lastBubble);
       lastSender = m.senderId;
     }
     lastId = Math.max(lastId, m.id);
@@ -265,6 +275,7 @@ export async function groupThread(ctx, threadHost, groupId, { loadList }) {
     msgs.replaceChildren();
     lastDay = '';
     lastSender = null;
+    lastBubble = null;
     unreadMark = null;
     for (const m of [...list, ...known]) appendMsg(m);
   };
@@ -277,7 +288,10 @@ export async function groupThread(ctx, threadHost, groupId, { loadList }) {
   const replaceMsg = (m) => {
     const el = msgs.querySelector(`.dm-msg[data-id="${m.id}"]`);
     if (!el) return;
-    el.replaceWith(bubbleOf(m, el.__opts?.showName ?? true));
+    const next = bubbleOf(m, el.__opts?.showName ?? true);
+    next.classList.toggle('g-run', el.classList.contains('g-run'));
+    el.replaceWith(next);
+    if (lastBubble === el) lastBubble = next;
     if (m.deleted) {
       for (const q of msgs.querySelectorAll(`.dm-quote[data-q="${m.id}"] span`)) q.textContent = 'Message retiré';
       if (replyingTo?.id === m.id) setReply(null);
@@ -291,6 +305,9 @@ export async function groupThread(ctx, threadHost, groupId, { loadList }) {
   const unreadShown = unreadMark === null ? 0 : data.messages.filter((m) => m.id > unreadMark && m.senderId && m.senderId !== meId).length;
   if (sep && unreadShown > 4) requestAnimationFrame(() => (scroller.scrollTop += sep.getBoundingClientRect().top - scroller.getBoundingClientRect().top - 56));
   else toBottom();
+  // Ouvert pour de bon : les messages qui arrivent ensuite sont lus en direct, sans « Non lus »
+  // (données d'un aperçu gardé : la première relecture complète encore l'ouverture)
+  if (opened) unreadMark = null;
 
   // Plus anciens : en remontant
   let more = data.hasMore;
@@ -311,7 +328,7 @@ export async function groupThread(ctx, threadHost, groupId, { loadList }) {
   });
 
   // Saisie (dans « Tout le monde » : texte et émojis seulement)
-  const input = h('textarea', { class: 'dm-input', rows: 1, maxlength: 2000, placeholder: group.everyone ? 'Écrire à tout le monde…' : 'Envoyer un message…', 'aria-label': 'Message' });
+  const input = h('textarea', { class: 'dm-input', rows: 1, maxlength: 2000, placeholder: group.everyone ? 'Écrire à tout le monde…' : 'Message…', 'aria-label': 'Message' });
   autosize(input);
   const send = h('button', { type: 'submit', class: 'dm-send', 'aria-label': 'Envoyer', disabled: true, onpointerdown: (e) => e.preventDefault() }, icon('send'));
   const emojis = h('div', { class: 'dm-emojis', hidden: true }, ['😂', '😍', '🔥', '👍', '🙏', '😮', '😢', '🥳', '❤️', '👀', '💯', '✨'].map((e) => h('button', { type: 'button', onclick: () => { input.value += e; input.dispatchEvent(new Event('input')); input.focus(); } }, e)));
@@ -675,8 +692,10 @@ export async function groupThread(ctx, threadHost, groupId, { loadList }) {
       for (const m of theirs) typers.delete(m.senderId);
     }
     if (d.seenUpTo !== undefined) seenUpTo = d.seenUpTo;
+    const seenWas = seenEl.hidden;
     paintSeen();
-    if (d.messages.length && atBottom) toBottom();
+    // Nouveau message ou « Vu par tous » qui apparaît : on reste collé en bas
+    if ((d.messages.length || seenEl.hidden !== seenWas) && atBottom) toBottom();
     if (d.typing?.length) showTyping(d.typing);
     else paintTyping();
   };

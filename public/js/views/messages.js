@@ -587,7 +587,7 @@ export async function messagesView(ctx) {
   });
 
   // Saisie
-  const input = h('textarea', { class: 'dm-input', rows: 1, maxlength: 2000, placeholder: 'Envoyer un message…', 'aria-label': 'Message' });
+  const input = h('textarea', { class: 'dm-input', rows: 1, maxlength: 2000, placeholder: 'Message…', 'aria-label': 'Message' });
   autosize(input);
   const send = h('button', { type: 'submit', class: 'dm-send', 'aria-label': 'Envoyer', disabled: true, onpointerdown: (e) => e.preventDefault() }, icon('send'));
   const emojis = h('div', { class: 'dm-emojis', hidden: true }, ['😂', '😍', '🔥', '👍', '🙏', '😮', '😢', '🥳', '❤️', '👀', '💯', '✨'].map((e) => h('button', { type: 'button', onclick: () => { input.value += e; input.dispatchEvent(new Event('input')); input.focus(); } }, e)));
@@ -834,9 +834,10 @@ export async function messagesView(ctx) {
     // Un message de l'autre personne arrive dans la conversation ouverte : petite bulle sonore
     if (d.messages.some((m) => m.senderId === other.id)) playNotifSound('soft');
     seenUpTo = d.seenUpTo;
+    const seenWas = seenEl.hidden;
     paintSeen();
     updateStreak(d.streak, d.celebration); // nouveaux messages : la flamme a pu changer (vidéo reçue…)
-    if (d.messages.length && atBottom) toBottom();
+    if ((d.messages.length || seenEl.hidden !== seenWas) && atBottom) toBottom();
     if (d.messages.length) typing.hidden = true;
     else if (d.typing) showTyping();
     if (d.user && Boolean(d.user.online) !== Boolean(other.online)) {
@@ -858,8 +859,10 @@ export async function messagesView(ctx) {
     }),
     store.on('rt:read', ({ by }) => {
       if (by !== other.id) return;
+      const atBottom = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 80;
       seenUpTo = lastId;
       paintSeen();
+      if (atBottom) toBottom();
     }),
     store.on('rt:typing', ({ from }) => {
       if (from === other.id) showTyping();

@@ -4795,6 +4795,11 @@ button.stat:active {
   aspect-ratio: 3 / 4;
   font-weight: 700;
   font-size: 13px;
+  text-align: center;
+  color: #fff;
+}
+.dm-post-text.bg-soleil {
+  color: #2a1300;
 }
 .dm-seen {
   text-align: right;
@@ -4859,6 +4864,11 @@ button.stat:active {
   padding: 11px 15px;
   max-height: 140px;
   min-height: 42px;
+}
+.dm-input::placeholder {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .dm-send {
   display: grid;
@@ -9982,14 +9992,16 @@ body.has-player .main {
 }
 .dm-react-pick {
   display: flex;
+  align-items: center;
   justify-content: space-between;
   gap: 4px;
   padding: 4px 2px 10px;
   border-bottom: 1px solid var(--line);
 }
 .dm-react-pick button {
-  width: 42px;
-  height: 42px;
+  flex: 0 1 42px;
+  min-width: 0;
+  aspect-ratio: 1;
   display: grid;
   place-items: center;
   border: 0;
@@ -10560,6 +10572,11 @@ body.has-player .main {
 .dm-face {
   display: inline-flex;
   flex: none;
+}
+/* Série de messages d'une même personne : la photo seulement sous le dernier */
+.dm-msg.g-run > .dm-face,
+.dm-msg.g-run > .avatar {
+  visibility: hidden;
 }
 .dm-name {
   padding: 0 12px;

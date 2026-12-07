@@ -506,7 +506,8 @@ export async function confirmDialog(title, text, confirmLabel = 'Confirmer', dan
 export function autosize(textarea) {
   const fit = () => {
     textarea.style.height = 'auto';
-    textarea.style.height = `${textarea.scrollHeight}px`;
+    // Vide : une seule ligne, même si le texte d'invite est long
+    if (textarea.value) textarea.style.height = `${textarea.scrollHeight}px`;
   };
   textarea.addEventListener('input', fit);
   requestAnimationFrame(fit);
