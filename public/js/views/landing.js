@@ -2,7 +2,8 @@
 // liens partagés). Il crée un compte ou se connecte, puis il est emmené là où il voulait aller.
 import { safePath } from '../router.js';
 import { api, enc } from '../api.js';
-import { h, avatar, logoMark, syncThemeColor, verifiedMark } from '../dom.js';
+import { h, icon, avatar, logoMark, syncThemeColor, verifiedMark } from '../dom.js';
+import { installButton } from '../install.js';
 import { rememberInvite, pendingInvite } from '../components/invite.js';
 import { noSave, preloadVideo, relaxPreload, setSource, PRIO } from '../components/video.js';
 import { goodNetwork } from '../prefetch.js';
@@ -153,7 +154,8 @@ export function landingView(ctx) {
     }).catch(() => {});
   }
   return h('div', { class: 'land' },
-    h('header', { class: 'land-top' }, logoMark(30), h('span', { class: 'land-name' }, 'AURUM')),
+    h('header', { class: 'land-top' }, logoMark(30), h('span', { class: 'land-name' }, 'AURUM'),
+      installButton((open) => h('button', { type: 'button', class: 'land-install', onclick: open }, icon('download', 'icon-sm'), 'Installer l’appli'))),
     h('div', { class: 'land-body' },
       wall(ctx),
       h('div', { class: 'land-copy' },

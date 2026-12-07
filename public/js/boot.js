@@ -33,6 +33,21 @@ if (/^\/(?:$|rejoindre|abonnements|amis|creer|live\/|@[^/]+\/video\/)/.test(loca
   document.documentElement.classList.add('boot-dark');
 }
 
+// Installation de l'application (Android, ordinateur) : le navigateur la propose dès que possible.
+// Sa demande est gardée pour les boutons « Installer l'appli » (js/install.js), sans le bandeau
+// qu'il afficherait sinon en bas de l'écran, par-dessus l'application.
+window.addEventListener('beforeinstallprompt', function (e) {
+  e.preventDefault();
+  window.__vibzInstall = e;
+  document.dispatchEvent(new Event('vibz:install'));
+});
+window.addEventListener('appinstalled', function () {
+  window.__vibzInstall = null;
+  window.__vibzInstalled = true;
+  document.dispatchEvent(new Event('vibz:install'));
+  document.dispatchEvent(new Event('vibz:installed'));
+});
+
 (function () {
   if (!('serviceWorker' in navigator)) return;
   setTimeout(function () {

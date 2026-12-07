@@ -15,6 +15,7 @@ import { inviteFriends } from '../components/invite.js';
 import { uploadList, tapUpload } from '../components/uploads.js';
 import { storyRing, openUserStories } from '../components/stories.js';
 import { recapEntryYear } from '../components/recap-entry.js';
+import { canInstall, installApp } from '../install.js';
 
 const backBtn = () => h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Retour', onclick: () => goBack('/') }, icon('back'));
 
@@ -159,6 +160,7 @@ export async function profileView(ctx) {
         'div',
         { class: 'opt-list' },
         h('button', { type: 'button', class: 'opt-item', onclick: () => inviteFriends() }, h('span', { class: 'opt-ic' }, icon('userPlus')), 'Inviter des amis'),
+        canInstall() ? h('button', { type: 'button', class: 'opt-item', onclick: () => { closeSheet(); installApp(); } }, h('span', { class: 'opt-ic' }, icon('download')), 'Installer l’application') : null,
         recapEntryYear() ? item('sparkles', `Ton récap ${recapEntryYear()}`, '/recap') : null,
         item('creator', 'Studio créateur', '/studio'),
         item('wallet', 'Portefeuille', '/portefeuille'),

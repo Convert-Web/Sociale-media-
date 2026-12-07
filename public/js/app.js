@@ -37,6 +37,7 @@ const adminView = lazy(() => import('./views/admin.js'), 'adminView');
 import { loginView, signupView, forgotView, resetView, logout } from './views/auth.js';
 import { welcomeView } from './views/onboarding.js';
 import { landingView } from './views/landing.js';
+import { installButton } from './install.js';
 import { legalView } from './views/legal.js';
 import { helpView, rulesView } from './views/help.js';
 
@@ -219,6 +220,7 @@ function buildShell() {
     side('inbox', '/activite', 'bell', 'bellRing', 'Activité', { badge: badge('activity'), onclick: (e) => guard(e, 'Connecte-toi pour voir ton activité.') }),
     side('create', '/creer', 'plus', 'plus', 'Créer', { onclick: (e) => guard(e, 'Connecte-toi pour publier une vidéo.') }),
     profileLink,
+    installButton((open) => h('button', { type: 'button', class: 'side-link', onclick: open }, h('span', { class: 'side-ic' }, icon('download')), h('span', { class: 'side-label' }, 'Installer l’appli'))),
     moreBtn,
     sideAccount,
     h('footer', { class: 'side-foot' }, h('a', { href: '/aide' }, 'Aide'), h('a', { href: '/regles' }, 'Règles'), h('a', { href: '/cgu' }, 'CGU'), h('a', { href: '/cgv' }, 'CGV'), h('a', { href: '/confidentialite' }, 'Confidentialité'), h('a', { href: '/mentions-legales' }, 'Mentions légales'), h('span', null, `© ${new Date().getFullYear()} AURUM`)),
