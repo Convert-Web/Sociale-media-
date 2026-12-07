@@ -127,6 +127,9 @@ async function deleteUser(ctx, userId) {
     await t.run('DELETE FROM message_reactions WHERE user_id = ? OR message_id IN (SELECT id FROM messages WHERE sender_id = ? OR recipient_id = ?)', userId, userId, userId);
     await t.run('DELETE FROM messages WHERE sender_id = ? OR recipient_id = ?', userId, userId);
     await t.run('DELETE FROM flames WHERE user_id = ? OR other_id = ?', userId, userId);
+    // Groupes : ses messages et réactions disparaissent, il quitte chacun d'eux (le plus ancien membre
+    // devient admin s'il était le dernier ; un groupe vide est effacé)
+    media.push(...(await require('./groups').forgetMember(t, userId)));
     await t.run('DELETE FROM sessions WHERE user_id = ?', userId);
     await t.run('DELETE FROM password_resets WHERE user_id = ?', userId);
     await t.run('UPDATE payments SET user_id = NULL WHERE user_id = ?', userId);

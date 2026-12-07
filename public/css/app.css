@@ -21,6 +21,7 @@
   --ink-card-line: transparent;
   --fg: #15131c;
   --fg-2: #403d4b;
+  --name-l: 40%; /* prénoms des membres sur les bulles des groupes */
   --muted: #625e6c; /* contraste AA (4,5:1) même sur les fonds gris clair */
   --streak: #a64600;
   --streak-risk: #c3104a;
@@ -70,6 +71,7 @@
     --ink-card-line: #272433;
     --fg: #f5f3fa;
     --fg-2: #cdc8d8;
+    --name-l: 72%;
     --muted: #938da4;
   --streak: #ff8a3d;
   --streak-risk: #ff4d7d;
@@ -98,6 +100,7 @@
   --ink-card-line: #272433;
   --fg: #f5f3fa;
   --fg-2: #cdc8d8;
+  --name-l: 72%;
   --muted: #938da4;
   --streak: #ff8a3d;
   --streak-risk: #ff4d7d;
@@ -4792,6 +4795,11 @@ button.stat:active {
   aspect-ratio: 3 / 4;
   font-weight: 700;
   font-size: 13px;
+  text-align: center;
+  color: #fff;
+}
+.dm-post-text.bg-soleil {
+  color: #2a1300;
 }
 .dm-seen {
   text-align: right;
@@ -4856,6 +4864,11 @@ button.stat:active {
   padding: 11px 15px;
   max-height: 140px;
   min-height: 42px;
+}
+.dm-input::placeholder {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .dm-send {
   display: grid;
@@ -9979,14 +9992,16 @@ body.has-player .main {
 }
 .dm-react-pick {
   display: flex;
+  align-items: center;
   justify-content: space-between;
   gap: 4px;
   padding: 4px 2px 10px;
   border-bottom: 1px solid var(--line);
 }
 .dm-react-pick button {
-  width: 42px;
-  height: 42px;
+  flex: 0 1 42px;
+  min-width: 0;
+  aspect-ratio: 1;
   display: grid;
   place-items: center;
   border: 0;
@@ -10504,4 +10519,301 @@ body.has-player .main {
 }
 .rc-actions .btn {
   align-self: auto;
+}
+
+/* ---------------------------------------------------------------------------
+   Groupes : icône (émoji), liste, prénoms sur les bulles, évènements, « Non lus », création,
+   infos du groupe
+   --------------------------------------------------------------------------- */
+.gavatar {
+  background: linear-gradient(135deg, hsl(var(--h) 80% 66%), hsl(calc(var(--h) + 40) 76% 54%));
+}
+.gavatar.everyone {
+  background: var(--grad);
+}
+.gavatar-emoji {
+  font-size: 0.52em;
+  line-height: 1;
+}
+.conv-pin {
+  display: inline-grid;
+  flex: none;
+  color: var(--muted);
+}
+.conv-flags {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 18px;
+}
+.conv-muted {
+  display: inline-grid;
+  color: var(--muted);
+}
+.conv .badge-count.quiet {
+  background: var(--bg-3);
+  color: var(--fg-2);
+}
+/* « Nouveau groupe » en tête de « Nouveau message » */
+.pick-new-ic {
+  width: 48px;
+  height: 48px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: var(--squircle);
+  background: var(--grad);
+  color: #fff;
+}
+.pick-new-group {
+  width: 100%;
+}
+/* Conversation de groupe */
+.dm-face {
+  display: inline-flex;
+  flex: none;
+}
+/* Série de messages d'une même personne : la photo seulement sous le dernier */
+.dm-msg.g-run > .dm-face,
+.dm-msg.g-run > .avatar {
+  visibility: hidden;
+}
+.dm-name {
+  padding: 0 12px;
+  font-size: 12px;
+  font-weight: 700;
+  color: hsl(var(--h) 62% var(--name-l));
+}
+.dm-event {
+  justify-self: center;
+  max-width: 88%;
+  margin: 6px 0;
+  text-align: center;
+}
+.dm-event span {
+  display: inline-block;
+  padding: 5px 12px;
+  border-radius: 99px;
+  background: var(--bg-2);
+  color: var(--fg-2);
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+.dm-unread {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 8px 0;
+  color: var(--primary);
+  font-size: 12px;
+  font-weight: 700;
+}
+.dm-unread::before,
+.dm-unread::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: color-mix(in srgb, var(--primary) 35%, transparent);
+}
+.dm-typing-who {
+  font-size: 12.5px;
+  color: var(--muted);
+}
+.dm-typing[hidden] {
+  display: none;
+}
+.g-who {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.g-who > span:last-child {
+  min-width: 0;
+}
+.g-who b {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+.g-name,
+.g-who small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.g-head-ic {
+  display: inline-flex;
+  flex: none;
+}
+.g-muted {
+  display: inline-grid;
+  flex: none;
+  color: var(--muted);
+}
+.g-intro .g-rules {
+  max-width: 340px;
+  margin: 6px 0 0;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--fg-2);
+}
+.dm-react-who {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  margin: 0 4px 10px;
+  font-size: 13px;
+  color: var(--fg-2);
+}
+/* Choisir des membres */
+.gpick-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.gpick-chips[hidden] {
+  display: none;
+}
+.gpick-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px 4px 4px;
+  border-radius: 99px;
+  background: var(--bg-2);
+  font-size: 13px;
+  font-weight: 600;
+}
+.gpick-row {
+  width: 100%;
+}
+.gpick-row > span:nth-child(2),
+.ginfo-member > span:nth-child(2) {
+  flex: 1;
+  min-width: 0;
+}
+.gpick-check {
+  width: 24px;
+  height: 24px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  border: 2px solid var(--line);
+  color: transparent;
+}
+.gpick-row.on .gpick-check {
+  background: var(--primary-fill);
+  border-color: var(--primary-fill);
+  color: #fff;
+}
+.gpick-row.taken {
+  opacity: 0.55;
+}
+.gpick-foot {
+  position: sticky;
+  bottom: 0;
+  padding: 8px 0 2px;
+  background: var(--bg);
+}
+/* Nom et icône du groupe */
+.gform-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.gform-head .input {
+  flex: 1;
+  min-width: 0;
+}
+.gform-emoji {
+  width: 56px;
+  height: 56px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: var(--squircle);
+  background: var(--bg-2);
+  font-size: 30px;
+}
+.gform-emojis {
+  display: grid;
+  grid-template-columns: repeat(8, 1fr);
+  gap: 4px;
+}
+.gform-emojis button {
+  aspect-ratio: 1;
+  display: grid;
+  place-items: center;
+  border-radius: 12px;
+  font-size: 22px;
+}
+.gform-emojis button:hover {
+  background: var(--bg-2);
+}
+.gform-emojis button.on {
+  background: color-mix(in srgb, var(--primary) 16%, transparent);
+  box-shadow: inset 0 0 0 2px var(--primary);
+}
+.gform-with {
+  margin: 0;
+  font-size: 13px;
+  color: var(--muted);
+}
+/* Infos du groupe */
+.ginfo {
+  display: grid;
+  gap: 14px;
+}
+.ginfo-hero {
+  display: grid;
+  justify-items: center;
+  gap: 4px;
+  padding: 4px 0;
+  text-align: center;
+}
+.ginfo-hero b {
+  margin-top: 6px;
+  font-size: 18px;
+}
+.ginfo-hero small {
+  color: var(--muted);
+}
+.ginfo-hero .btn {
+  margin-top: 8px;
+}
+.ginfo-note {
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: var(--bg-2);
+  font-size: 13.5px;
+  line-height: 1.45;
+  color: var(--fg-2);
+}
+.ginfo-note p {
+  margin: 0;
+}
+.ginfo-note p + p {
+  margin-top: 6px;
+}
+.ginfo-members {
+  display: grid;
+}
+.ginfo-member {
+  width: 100%;
+}
+.ginfo-tag {
+  flex: none;
+  padding: 3px 8px;
+  border-radius: 99px;
+  background: color-mix(in srgb, var(--primary) 12%, transparent);
+  color: var(--primary);
+  font-size: 11.5px;
+  font-weight: 700;
 }

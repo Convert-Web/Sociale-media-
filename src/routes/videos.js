@@ -187,7 +187,8 @@ module.exports = function videoRoutes(ctx) {
       `SELECT id FROM videos WHERE id = ? AND owner_id = ?
          AND id NOT IN (SELECT video_id FROM posts WHERE video_id IS NOT NULL)
          AND id NOT IN (SELECT video_id FROM stories WHERE video_id IS NOT NULL)
-         AND id NOT IN (SELECT video_id FROM messages WHERE video_id IS NOT NULL)`,
+         AND id NOT IN (SELECT video_id FROM messages WHERE video_id IS NOT NULL)
+         AND id NOT IN (SELECT video_id FROM chat_messages WHERE video_id IS NOT NULL)`,
       String(req.params.id), req.user.id,
     );
     if (v) await V.removeVideo(ctx, v.id);
@@ -205,7 +206,8 @@ module.exports.attachVideo = async function attachVideo(ctx, user, id) {
     `SELECT * FROM videos WHERE id = ? AND owner_id = ? AND complete = 1
        AND id NOT IN (SELECT video_id FROM posts WHERE video_id IS NOT NULL)
        AND id NOT IN (SELECT video_id FROM stories WHERE video_id IS NOT NULL)
-       AND id NOT IN (SELECT video_id FROM messages WHERE video_id IS NOT NULL)`,
+       AND id NOT IN (SELECT video_id FROM messages WHERE video_id IS NOT NULL)
+       AND id NOT IN (SELECT video_id FROM chat_messages WHERE video_id IS NOT NULL)`,
     String(id), user.id,
   );
   if (!v) fail(400, 'La vidéo n’a pas été entièrement envoyée. Réessaie.');

@@ -180,6 +180,67 @@ CREATE TABLE IF NOT EXISTS flames (
   PRIMARY KEY (user_id, other_id)
 );
 
+-- Groupes de discussion (comme sur WhatsApp). everyone = 1 : le groupe « Tout le monde » 🗺️, un seul,
+-- où chaque compte se trouve d'office (sa place est créée à sa première visite)
+CREATE TABLE IF NOT EXISTS chat_groups (
+  id           INTEGER PRIMARY KEY AUTOINCREMENT,
+  name         TEXT NOT NULL,
+  emoji        TEXT NOT NULL DEFAULT '💬',
+  owner_id     INTEGER,
+  everyone     INTEGER NOT NULL DEFAULT 0,
+  created_at   INTEGER NOT NULL,
+  updated_at   INTEGER
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_chat_groups_everyone ON chat_groups(everyone) WHERE everyone = 1;
+CREATE INDEX IF NOT EXISTS idx_chat_groups_owner ON chat_groups(owner_id, created_at);
+
+-- Membres : rôle (admin, member, ou out : exclu du groupe « Tout le monde » par l'administration),
+-- messages visibles après since_id (arrivée dans le groupe), lus jusqu'à read_id, sourdine
+CREATE TABLE IF NOT EXISTS chat_members (
+  group_id   INTEGER NOT NULL,
+  user_id    INTEGER NOT NULL,
+  role       TEXT NOT NULL DEFAULT 'member',
+  joined_at  INTEGER NOT NULL,
+  since_id   INTEGER NOT NULL DEFAULT 0,
+  read_id    INTEGER NOT NULL DEFAULT 0,
+  muted      INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (group_id, user_id)
+);
+CREATE INDEX IF NOT EXISTS idx_chat_members_user ON chat_members(user_id);
+
+-- Messages des groupes ; sender_id vide : évènement du groupe (création, arrivée, départ…, event en JSON)
+CREATE TABLE IF NOT EXISTS chat_messages (
+  id           INTEGER PRIMARY KEY AUTOINCREMENT,
+  group_id     INTEGER NOT NULL,
+  sender_id    INTEGER,
+  body         TEXT NOT NULL DEFAULT '',
+  event        TEXT,
+  flagged      TEXT,
+  post_id      INTEGER,
+  video_id     TEXT,
+  image        TEXT,
+  image_ratio  REAL,
+  reply_to     INTEGER,
+  created_at   INTEGER NOT NULL,
+  updated_at   INTEGER,
+  deleted_at   INTEGER,
+  deleted_by   INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_chat_messages_group ON chat_messages(group_id, id);
+CREATE INDEX IF NOT EXISTS idx_chat_messages_sender ON chat_messages(sender_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_chat_messages_video ON chat_messages(video_id) WHERE video_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_chat_messages_updated ON chat_messages(group_id, updated_at) WHERE updated_at IS NOT NULL;
+
+-- Réactions aux messages des groupes : une par personne et par message
+CREATE TABLE IF NOT EXISTS chat_reactions (
+  message_id  INTEGER NOT NULL,
+  user_id     INTEGER NOT NULL,
+  emoji       TEXT NOT NULL,
+  created_at  INTEGER NOT NULL,
+  PRIMARY KEY (message_id, user_id)
+);
+CREATE INDEX IF NOT EXISTS idx_chat_reactions_user ON chat_reactions(user_id);
+
 CREATE TABLE IF NOT EXISTS notifications (
   id          INTEGER PRIMARY KEY AUTOINCREMENT,
   user_id     INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -641,6 +702,8 @@ const COLUMNS = [
   // achetées si les diamants sont un jour payés aux créateurs
   ['users', 'bonus_coins', 'INTEGER NOT NULL DEFAULT 0'],
   ['wallet_tx', 'bonus', 'INTEGER NOT NULL DEFAULT 0'],
+  // « écrit… » dans un groupe (sans connexion permanente)
+  ['presence', 'typing_group', 'INTEGER'],
 ];
 
 async function migrate(client) {
@@ -741,11 +804,17 @@ async function openDatabase({ url, authToken }) {
     CREATE INDEX IF NOT EXISTS idx_posts_subject ON posts(subject_id, user_id) WHERE subject_id IS NOT NULL;
     CREATE UNIQUE INDEX IF NOT EXISTS idx_users_phone ON users(phone_hash) WHERE phone_hash IS NOT NULL;
     CREATE INDEX IF NOT EXISTS idx_media_pending ON media(owner_id, created_at) WHERE pending = 1;
+    CREATE INDEX IF NOT EXISTS idx_users_banned ON users(id) WHERE banned_at IS NOT NULL;
   `);
   await upgradeFromAurum(client, have);
   await tidyLabels(client);
   // Une base qui a déjà eu un administrateur n'en désigne plus jamais un automatiquement
   await client.execute("INSERT OR IGNORE INTO settings (key, value) SELECT 'vibz:admin-claimed', '1' WHERE EXISTS (SELECT 1 FROM users WHERE is_admin = 1)");
+  // Le groupe « Tout le monde » 🗺️ : créé une fois pour toutes (deux démarrages simultanés : un seul)
+  await client.execute({
+    sql: "INSERT OR IGNORE INTO chat_groups (name, emoji, everyone, created_at) SELECT 'Tout le monde', '🗺️', 1, ? WHERE NOT EXISTS (SELECT 1 FROM chat_groups WHERE everyone = 1)",
+    args: [Date.now()],
+  });
 
   const db = wrap(client);
   // Transaction : fn reçoit un objet { get, all, run } lié à la transaction.

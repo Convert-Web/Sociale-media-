@@ -182,6 +182,16 @@ module.exports = function meRoutes(ctx) {
          WHERE m.sender_id = ? OR m.recipient_id = ? ORDER BY m.id`,
         id, id,
       ),
+      groups: await db.all(
+        `SELECT g.name, g.emoji, g.everyone, gm.role, gm.joined_at, gm.muted FROM chat_members gm JOIN chat_groups g ON g.id = gm.group_id
+         WHERE gm.user_id = ? ORDER BY gm.joined_at`,
+        id,
+      ),
+      groupMessages: await db.all(
+        `SELECT c.id, g.name AS group_name, c.body, c.post_id, c.created_at, c.deleted_at FROM chat_messages c JOIN chat_groups g ON g.id = c.group_id
+         WHERE c.sender_id = ? ORDER BY c.id`,
+        id,
+      ),
       watchHistory: await db.all('SELECT post_id, plays, watch_ms, ratio, created_at, updated_at FROM video_views WHERE user_id = ?', id),
       interests: await db.all('SELECT kind, key, score, updated_at FROM interests WHERE user_id = ?', id),
       lives: await db.all('SELECT id, title, started_at, ended_at, peak_viewers, likes, diamonds FROM lives WHERE user_id = ?', id),

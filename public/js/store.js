@@ -16,9 +16,10 @@ export const store = {
   user: null,
   config: null,
   counters: { notifications: 0, messages: 0, requests: 0 },
-  // Repères : dernière notification et dernier message déjà vus par l'application (relecture
-  // régulière) ; ce qui arrive après est annoncé (bannière et son, voir notify.js)
-  seen: { n: null, m: null },
+  // Repères : dernière notification, dernier message privé et dernier message de groupe déjà vus
+  // par l'application (relecture régulière) ; ce qui arrive après est annoncé (bannière et son,
+  // voir notify.js)
+  seen: { n: null, m: null, g: null },
 
   on(event, fn) {
     if (!listeners.has(event)) listeners.set(event, new Set());
@@ -92,11 +93,13 @@ async function poll() {
   const before = { ...store.counters };
   try {
     const first = store.seen.n === null;
-    const { fresh, ...c } = await api.get(`/api/counters?n=${first ? '' : store.seen.n}&m=${first ? '' : store.seen.m}`);
+    const mark = (k) => (first ? '' : store.seen[k] ?? '');
+    const { fresh, ...c } = await api.get(`/api/counters?n=${mark('n')}&m=${mark('m')}&g=${mark('g')}`);
     store.setCounters(c);
     if (fresh) {
-      store.seen = { n: Math.max(store.seen.n || 0, fresh.top.n), m: Math.max(store.seen.m || 0, fresh.top.m) };
-      if (!first && (fresh.notification || fresh.message)) store.emit('notify:fresh', fresh);
+      const top = (k) => Math.max(store.seen[k] || 0, fresh.top[k] || 0);
+      store.seen = { n: top('n'), m: top('m'), g: top('g') };
+      if (!first && (fresh.notification || fresh.message || fresh.gmessage)) store.emit('notify:fresh', fresh);
     }
     // Ce qui est arrivé depuis le dernier tour : les pages ouvertes se mettent à jour comme avec
     // le temps réel (liste des conversations, activité, demandes d'abonnement)
@@ -162,7 +165,9 @@ export function connectRealtime() {
       if (name === 'counters') store.setCounters(data);
       store.emit(`rt:${name}`, data);
     });
-  ['counters', 'notification', 'message', 'msgupdate', 'read', 'typing', 'comment'].forEach(relay);
+  // Groupes : gmessage (nouveau message), gmsgupdate (réaction, retrait), gread (lu par un membre),
+  // gtyping (« écrit… »), gchange (membres, nom, icône ; ajouté ou retiré du groupe)
+  ['counters', 'notification', 'message', 'msgupdate', 'read', 'typing', 'comment', 'gmessage', 'gmsgupdate', 'gread', 'gtyping', 'gchange'].forEach(relay);
   source.onerror = () => {
     if (source?.readyState === EventSource.CLOSED) {
       source = null;
@@ -175,7 +180,7 @@ export function connectRealtime() {
 export function disconnectRealtime() {
   clearTimeout(pollTimer);
   pollTimer = null;
-  store.seen = { n: null, m: null };
+  store.seen = { n: null, m: null, g: null };
   document.removeEventListener('visibilitychange', onVisible);
   clearTimeout(retryTimer);
   source?.close();

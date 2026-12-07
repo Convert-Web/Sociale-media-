@@ -348,6 +348,11 @@ function serializeNotification(_ctx, row) {
   };
 }
 
+// Comptes dont les messages de groupe sont cachés à ce compte (deux paramètres : son identifiant) :
+// bloqués dans un sens ou dans l'autre, ou suspendus
+const HIDDEN_SENDERS = `(SELECT blocked_id FROM blocks WHERE blocker_id = ? UNION SELECT blocker_id FROM blocks WHERE blocked_id = ?
+  UNION SELECT id FROM users WHERE banned_at IS NOT NULL)`;
+
 async function counters(ctx, userId) {
   const row = await ctx.db.get(
     `SELECT (SELECT COUNT(*) FROM notifications WHERE user_id = ? AND read_at IS NULL
@@ -355,10 +360,14 @@ async function counters(ctx, userId) {
             (SELECT COUNT(*) FROM messages m JOIN users s ON s.id = m.sender_id
              WHERE m.recipient_id = ? AND m.read_at IS NULL AND s.banned_at IS NULL
                AND m.sender_id NOT IN (SELECT blocked_id FROM blocks WHERE blocker_id = ? UNION SELECT blocker_id FROM blocks WHERE blocked_id = ?)) AS m,
+            (SELECT COUNT(*) FROM chat_members gm JOIN chat_messages c ON c.group_id = gm.group_id
+             WHERE gm.user_id = ? AND gm.role != 'out' AND gm.muted = 0 AND c.id > gm.read_id AND c.id > gm.since_id
+               AND c.sender_id IS NOT NULL AND c.sender_id != ? AND c.deleted_at IS NULL AND c.sender_id NOT IN ${HIDDEN_SENDERS}) AS g,
             (SELECT COUNT(*) FROM follow_requests WHERE target_id = ?) AS r`,
-    userId, userId, userId, userId, userId, userId,
+    userId, userId, userId, userId, userId, userId, userId, userId, userId, userId,
   );
-  return { notifications: row.n, messages: row.m, requests: row.r };
+  // Messages : conversations privées et groupes (sauf ceux mis en sourdine)
+  return { notifications: row.n, messages: row.m + row.g, requests: row.r };
 }
 
 // ---------------------------------------------------------------------------
@@ -377,14 +386,15 @@ async function onlineSet(ctx, ids) {
   const rows = await ctx.db.all(`SELECT user_id FROM presence WHERE seen_at > ? AND user_id IN (${list.map(() => '?').join(',')})`, Date.now() - POLL_ONLINE, ...list);
   return new Set(rows.map((r) => r.user_id));
 }
-async function touchPresence(ctx, userId, typingTo = null) {
+async function touchPresence(ctx, userId, typingTo = null, typingGroup = null) {
   if (!polling(ctx) || !userId) return;
   const now = Date.now();
-  if (typingTo) {
+  if (typingTo || typingGroup) {
     await ctx.db.run(
-      `INSERT INTO presence (user_id, seen_at, typing_to, typing_at) VALUES (?, ?, ?, ?)
-       ON CONFLICT(user_id) DO UPDATE SET seen_at = excluded.seen_at, typing_to = excluded.typing_to, typing_at = excluded.typing_at`,
-      userId, now, typingTo, now,
+      `INSERT INTO presence (user_id, seen_at, typing_to, typing_group, typing_at) VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT(user_id) DO UPDATE SET seen_at = excluded.seen_at, typing_to = excluded.typing_to,
+         typing_group = excluded.typing_group, typing_at = excluded.typing_at`,
+      userId, now, typingTo || null, typingGroup || null, now,
     );
   } else {
     await ctx.db.run('INSERT INTO presence (user_id, seen_at) VALUES (?, ?) ON CONFLICT(user_id) DO UPDATE SET seen_at = excluded.seen_at', userId, now);
@@ -395,6 +405,18 @@ async function isTyping(ctx, from, to) {
   if (!polling(ctx)) return false;
   const row = await ctx.db.get('SELECT typing_to, typing_at FROM presence WHERE user_id = ?', from);
   return Boolean(row && row.typing_to === to && row.typing_at > Date.now() - 6000);
+}
+// « écrit… » dans un groupe, sans connexion permanente : prénoms de ceux qui ont tapé il y a moins de
+// 6 secondes (sauf ce compte, et les comptes qui lui sont cachés)
+async function groupTyping(ctx, groupId, viewerId) {
+  if (!polling(ctx)) return [];
+  const rows = await ctx.db.all(
+    `SELECT u.id, u.display_name FROM presence p JOIN users u ON u.id = p.user_id
+     WHERE p.typing_group = ? AND p.typing_at > ? AND p.user_id != ? AND p.user_id NOT IN ${HIDDEN_SENDERS}
+     ORDER BY p.typing_at DESC LIMIT 3`,
+    groupId, Date.now() - 6000, viewerId, viewerId, viewerId,
+  );
+  return rows.map((r) => ({ id: r.id, name: String(r.display_name).split(' ')[0] }));
 }
 
 async function pushCounters(ctx, userId) {
@@ -444,13 +466,15 @@ async function unreadTotal(ctx, userId) {
 
 // Ce qui est arrivé depuis les derniers éléments vus par l'application (repères n et m) :
 // la dernière notification et le dernier message reçus, pour la bannière dans l'application.
-async function freshSince(ctx, userId, { n = null, m = null } = {}) {
+async function freshSince(ctx, userId, { n = null, m = null, g = null } = {}) {
   const top = await ctx.db.get(
     `SELECT (SELECT COALESCE(MAX(id), 0) FROM notifications WHERE user_id = ?) AS n,
-            (SELECT COALESCE(MAX(id), 0) FROM messages WHERE recipient_id = ?) AS m`,
-    userId, userId,
+            (SELECT COALESCE(MAX(id), 0) FROM messages WHERE recipient_id = ?) AS m,
+            (SELECT COALESCE(MAX(x), 0) FROM (SELECT (SELECT MAX(c.id) FROM chat_messages c WHERE c.group_id = gm.group_id) AS x
+               FROM chat_members gm WHERE gm.user_id = ? AND gm.role != 'out' AND gm.muted = 0)) AS g`,
+    userId, userId, userId,
   );
-  const out = { top: { n: top.n, m: top.m }, notification: null, message: null };
+  const out = { top: { n: top.n, m: top.m, g: top.g }, notification: null, message: null, gmessage: null };
   if (n !== null && top.n > n) {
     const row = await ctx.db.get(
       `${NOTIF_SELECT} WHERE n.user_id = ? AND n.id > ? AND n.read_at IS NULL
@@ -478,6 +502,29 @@ async function freshSince(ctx, userId, { n = null, m = null } = {}) {
           : row.story_id
             ? `a répondu à ta story : ${row.body}`
             : row.body || (row.video_id ? 't’a envoyé une vidéo 🎥' : row.image ? 't’a envoyé une photo 📷' : row.post_id ? 'a partagé une publication avec toi' : ''),
+        createdAt: row.created_at,
+      };
+    }
+  }
+  // Groupes (sauf ceux en sourdine) : le dernier message reçu, avec le groupe
+  if (g !== null && top.g > g) {
+    const row = await ctx.db.get(
+      `SELECT c.id, c.group_id, c.body, c.flagged, c.post_id, c.video_id, c.image, c.created_at, gr.name AS group_name, gr.emoji AS group_emoji,
+              u.id AS user_id, u.username, u.display_name, u.avatar, u.verified_at
+       FROM chat_members gm JOIN chat_messages c ON c.group_id = gm.group_id JOIN chat_groups gr ON gr.id = gm.group_id JOIN users u ON u.id = c.sender_id
+       WHERE gm.user_id = ? AND gm.role != 'out' AND gm.muted = 0 AND c.id > ? AND c.id > gm.read_id AND c.id > gm.since_id
+         AND c.sender_id != ? AND c.deleted_at IS NULL AND c.sender_id NOT IN ${HIDDEN_SENDERS}
+       ORDER BY c.id DESC LIMIT 1`,
+      userId, g, userId, userId, userId,
+    );
+    if (row) {
+      out.gmessage = {
+        id: row.id,
+        group: { id: row.group_id, name: row.group_name, emoji: row.group_emoji },
+        from: authorOf(row),
+        body: row.flagged
+          ? 'Message masqué'
+          : row.body || (row.video_id ? '🎥 Vidéo' : row.image ? '📷 Photo' : row.post_id ? 'a partagé une publication' : ''),
         createdAt: row.created_at,
       };
     }
@@ -604,6 +651,8 @@ module.exports = {
   onlineSet,
   touchPresence,
   isTyping,
+  groupTyping,
+  HIDDEN_SENDERS,
   counters,
   pushCounters,
   notify,

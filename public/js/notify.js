@@ -187,7 +187,8 @@ export function playNotifSound(kind = 'notif', { force = false } = {}) {
   if (c.state === 'running') play();
   else c.resume().then(() => c.state === 'running' && play()).catch(() => {});
   try {
-    navigator.vibrate?.(kind === 'soft' ? 12 : [18, 40, 26]);
+    // Le navigateur refuse (et le signale) tant que la page n'a pas été touchée
+    if (navigator.userActivation?.hasBeenActive !== false) navigator.vibrate?.(kind === 'soft' ? 12 : [18, 40, 26]);
   } catch {
     /* pas de vibreur */
   }
@@ -213,8 +214,9 @@ const KIND_ICONS = {
   live: 'live',
   gift: 'gift',
   dm: 'send',
+  group: 'friends',
 };
-const KIND_CLASS = (k) => (['like', 'comment_like', 'favorite'].includes(k) ? 'k-like' : k === 'dm' ? 'k-dm' : k === 'live' ? 'k-live' : k === 'gift' ? 'k-gift' : k?.startsWith('follow') || k === 'invite_joined' ? 'k-follow' : 'k-comment');
+const KIND_CLASS = (k) => (['like', 'comment_like', 'favorite'].includes(k) ? 'k-like' : k === 'dm' || k === 'group' ? 'k-dm' : k === 'live' ? 'k-live' : k === 'gift' ? 'k-gift' : k?.startsWith('follow') || k === 'invite_joined' ? 'k-follow' : 'k-comment');
 
 let box = null;
 let hideTimer = 0;
@@ -289,7 +291,7 @@ function showBanner({ who, title, text, image = null, href, kind }) {
 // ---------------------------------------------------------------------------
 // Réglage « Me prévenir pour » du compte (le même que pour les notifications du téléphone)
 const PREF = (kind) =>
-  kind === 'dm' ? 'messages'
+  kind === 'dm' || kind === 'group' ? 'messages'
     : ['like', 'favorite', 'comment_like', 'repost', 'gift'].includes(kind) ? 'likes'
       : ['comment', 'reply', 'duet', 'stitch'].includes(kind) ? 'comments'
         : kind === 'mention' ? 'mentions'
@@ -307,6 +309,7 @@ function placeFor(kind, from) {
   const path = location.pathname;
   if (document.hidden || path.startsWith('/creer') || path.startsWith('/live/')) return 'quiet';
   if (kind === 'dm' && from && path.toLowerCase() === `/messages/${from.toLowerCase()}`) return 'soft';
+  if (kind === 'group' && from && path === `/messages/groupe/${from}`) return 'soft';
   if (['/boite', '/activite', '/messages'].includes(path)) return 'sound';
   return 'full';
 }
@@ -318,7 +321,7 @@ function announce({ key, kind, who, title, text, image, href, from }) {
   const place = placeFor(kind, from);
   if (place === 'quiet') return;
   if (place === 'soft') return playNotifSound('soft');
-  playNotifSound(kind === 'dm' ? 'message' : 'notif');
+  playNotifSound(kind === 'dm' || kind === 'group' ? 'message' : 'notif');
   if (place === 'full' && notifSettings.banner) showBanner({ who, title, text, image, href, kind });
 }
 
@@ -348,6 +351,22 @@ function announceMessage(m, from) {
   });
 }
 
+// Message dans un groupe : « 🎉 Les copains », « Léa : on se voit à quelle heure ? »
+function announceGroupMessage(m, group, from) {
+  if (!m || !group || !from) return;
+  const name = String(from.displayName || '').split(' ')[0] || 'Quelqu’un';
+  const text = m.body === 'a partagé une publication' ? `${name} a partagé une publication` : `${name} : ${m.body || 'a partagé une publication'}`;
+  announce({
+    key: `g:${m.id}`,
+    kind: 'group',
+    who: from,
+    title: `${group.emoji} ${group.name}`,
+    text,
+    href: `/messages/groupe/${group.id}`,
+    from: String(group.id),
+  });
+}
+
 // Pastille sur l'icône de l'application installée (iPhone, Android, ordinateur)
 function paintAppBadge(c) {
   try {
@@ -370,18 +389,25 @@ export function startInAppNotifications() {
     if (!m || d.echo || m.senderId === store.user?.id) return;
     announceMessage({ id: m.id, body: m.flagged?.length ? 'Message masqué' : m.body || (m.post ? 'a partagé une publication avec toi' : '') }, d.from);
   });
+  store.on('rt:gmessage', (d) => {
+    const m = d?.message;
+    if (!m || d.echo || d.muted || m.senderId === store.user?.id) return;
+    const body = m.flagged?.length ? 'Message masqué' : m.body || (m.video ? '🎥 Vidéo' : m.image ? '📷 Photo' : 'a partagé une publication');
+    announceGroupMessage({ id: m.id, body }, d.group, d.from);
+  });
   // Relecture régulière (Vercel) : les nouveautés arrivent avec les compteurs
   store.on('notify:fresh', (fresh) => {
     if (fresh.notification) announceNotification(fresh.notification);
     if (fresh.message) announceMessage(fresh.message, fresh.message.from);
+    if (fresh.gmessage) announceGroupMessage(fresh.gmessage, fresh.gmessage.group, fresh.gmessage.from);
   });
   // Notification du téléphone reçue pendant que l'application est ouverte (sw.js)
   store.on('notify:push', ({ data, shown }) => {
-    const key = data.nid ? `n:${data.nid}` : data.mid ? `m:${data.mid}` : null;
+    const key = data.nid ? `n:${data.nid}` : data.mid ? `m:${data.mid}` : data.gid ? `g:${data.gid}` : null;
     if (shown) {
       if (key) announced.add(key); // le téléphone l'a déjà affichée : pas de doublon
     } else {
-      announce({ key, kind: data.kind, who: data.icon || null, title: data.title || 'AURUM', text: data.body || '', href: data.url || '/activite', from: data.kind === 'dm' ? data.url?.split('/').pop() : null });
+      announce({ key, kind: data.kind, who: data.icon || null, title: data.title || 'AURUM', text: data.body || '', href: data.url || '/activite', from: data.kind === 'dm' || data.kind === 'group' ? data.url?.split('/').pop() : null });
     }
     pollNow();
   });
