@@ -2,7 +2,7 @@
 // arrive sur une page d'entrée à ton nom ; à son inscription, elle te suit et tu es prévenu.
 import { api } from '../api.js';
 import { store } from '../store.js';
-import { h, icon, avatar, toast, num } from '../dom.js';
+import { h, icon, avatar, num, copyWithToast } from '../dom.js';
 import { openSheet } from './sheet.js';
 
 // Invitation reçue (lien ouvert) : gardée 7 jours, le temps de créer son compte
@@ -34,12 +34,7 @@ export const inviteLink = () => `${location.origin}/rejoindre?par=${encodeURICom
 const inviteText = () => 'Rejoins-moi sur AURUM :';
 
 async function copy(url) {
-  try {
-    await navigator.clipboard.writeText(url);
-    toast('Lien d’invitation copié : envoie-le à tes amis !');
-  } catch {
-    toast(url);
-  }
+  await copyWithToast(url, 'Lien d’invitation copié : envoie-le à tes amis !');
 }
 
 export function inviteFriends() {

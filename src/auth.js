@@ -69,6 +69,10 @@ function requireAdmin(req, _res, next) {
 function csrfGuard(req, _res, next) {
   if (['GET', 'HEAD', 'OPTIONS'].includes(req.method)) return next();
   if (req.path === '/billing/webhook') return next();
+  // Le navigateur dit d'où vient la requête : une écriture lancée par un autre site est refusée
+  // (même sans l'en-tête maison ci-dessous, c'est une seconde barrière)
+  const site = req.get('sec-fetch-site');
+  if (site && site !== 'same-origin' && site !== 'none') fail(403, 'Requête refusée.');
   // Départ d'un spectateur envoyé à la fermeture de l'onglet (sendBeacon, sans en-tête) : il ne fait
   // que retirer la connexion dont l'identifiant secret est donné
   if (/^\/live\/\d+\/leave$/.test(req.path)) return next();

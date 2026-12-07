@@ -2,7 +2,7 @@
 // Republications, Favoris (privés) et J'aime ; modification du profil ; listes d'abonnés.
 import { api, enc } from '../api.js';
 import { store } from '../store.js';
-import { navigate } from '../router.js';
+import { navigate, goBack } from '../router.js';
 import { h, icon, avatar, short, toast, emptyState, modal, closeModal, verifiedMark, shareLink, confirmDialog, debounce, spinner, shrinkImage, deName } from '../dom.js';
 import { openSheet, closeSheet } from '../components/sheet.js';
 import { videoGrid } from '../components/grid.js';
@@ -16,7 +16,7 @@ import { uploadList, tapUpload } from '../components/uploads.js';
 import { storyRing, openUserStories } from '../components/stories.js';
 import { recapEntryYear } from '../components/recap-entry.js';
 
-const backBtn = () => h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Retour', onclick: () => (history.length > 1 ? history.back() : navigate('/')) }, icon('back'));
+const backBtn = () => h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Retour', onclick: () => goBack('/') }, icon('back'));
 
 export async function profileView(ctx) {
   const username = ctx.params.username;

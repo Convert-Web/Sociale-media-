@@ -4,7 +4,7 @@
 import { api, enc } from '../api.js';
 import { store, isPolling, fastPoll } from '../store.js';
 import { navigate } from '../router.js';
-import { h, icon, avatar, spinner, emptyState, clock, dayLabel, richText, autosize, toast, modal, debounce, verifiedMark, short, confirmDialog, lightbox, shrinkImage } from '../dom.js';
+import { h, icon, avatar, spinner, emptyState, clock, dayLabel, richText, autosize, toast, modal, debounce, verifiedMark, short, confirmDialog, lightbox, shrinkImage, copyWithToast } from '../dom.js';
 import { translateLink, myLang } from '../components/translate.js';
 import { sensitive } from '../components/sensitive.js';
 import { reportDialog } from '../components/report.js';
@@ -644,7 +644,7 @@ export async function messagesView(ctx) {
     const picker = blocked ? null : h('div', { class: 'dm-react-pick', role: 'group', 'aria-label': 'Réagir' }, REACTIONS.map((e) => h('button', { type: 'button', class: e === current ? 'on' : '', 'aria-label': e === current ? `Retirer ${e}` : `Réagir ${e}`, onclick: () => { closeSheet(); act.react(m, e); } }, e)));
     const items = [
       blocked ? null : itemBtn('undo', 'Répondre', () => act.reply(m)),
-      m.body ? itemBtn('copy', 'Copier le texte', () => navigator.clipboard?.writeText(m.body).then(() => toast('Texte copié')).catch(() => toast('Copie impossible', 'error'))) : null,
+      m.body ? itemBtn('copy', 'Copier le texte', () => copyWithToast(m.body, 'Texte copié')) : null,
       mine
         ? itemBtn('trash', 'Retirer pour tout le monde', async () => {
             if (!(await confirmDialog('Retirer ce message ?', `Il disparaît aussi chez ${other.displayName}. Il restera la mention « Message retiré ».`, 'Retirer'))) return;

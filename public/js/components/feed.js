@@ -6,7 +6,7 @@
 import { api, enc } from '../api.js';
 import { store } from '../store.js';
 import { navigate } from '../router.js';
-import { h, icon, avatar, richText, short, count, toast, emptyState, spinner, onTaps, heartBurst, verifiedMark, timeAgo, confirmDialog, deName } from '../dom.js';
+import { h, icon, avatar, richText, short, count, toast, emptyState, spinner, onTaps, heartBurst, verifiedMark, timeAgo, confirmDialog, deName, copyWithToast } from '../dom.js';
 import {
   sound, reelsPlayer, preloadVideo, preloadStart, localVideo, sameVideo, setSource, PRIO, preloadEta, cancelPreload, holdPreloads, releasePreloads,
   clockLabel, canProgressive, progressiveReady, progressiveCheck, playProgressive, disableProgressive, downloadedBytes, relaxPreload, reportVideoIssue, videoBlob,
@@ -877,14 +877,7 @@ export function verticalFeed({ load, initial = [], more: initialMore = true, sta
       }),
       (post.allowDownload || post.mine) && post.kind !== 'text' && item('download', 'Enregistrer la vidéo', () => downloadPost(post)),
       item(post.saved ? 'bookmarkFill' : 'bookmark', post.saved ? 'Retirer des favoris' : 'Ajouter aux favoris', () => toggleSave(post, box.__paintSave)),
-      item('link', 'Copier le lien', async () => {
-        try {
-          await navigator.clipboard.writeText(`${location.origin}${postPath(post)}`);
-          toast('Lien copié');
-        } catch {
-          toast(`${location.origin}${postPath(post)}`);
-        }
-      }),
+      item('link', 'Copier le lien', () => copyWithToast(`${location.origin}${postPath(post)}`, 'Lien copié')),
       !post.mine && item('flag', 'Signaler', () => !needLogin('Connecte-toi pour signaler.') && reportDialog('post', post.id, 'Signaler la vidéo'), true),
       post.canDelete && item('trash', 'Supprimer', async () => {
         if (!(await confirmDialog('Supprimer cette publication ?', post.mine ? 'Elle disparaîtra de ton profil et de tous les fils. C’est définitif.' : `Elle disparaîtra du profil de @${post.author.username} et de tous les fils. C’est définitif.`, 'Supprimer'))) return;
@@ -1189,7 +1182,6 @@ export const downloadedBlob = (post) => (post.video ? videoBlob(post.video) : nu
 // Ouvrir une liste de publications en plein écran (profil, hashtag, son, recherche…)
 export function openViewer(posts, { startId = null, load = null, more = false, title = '' } = {}) {
   const state = { posts, startId, load, more, title };
-  sessionStorage.setItem('vibz:viewer', JSON.stringify({ ids: posts.map((p) => p.id), at: Date.now() }));
   window.__vibzViewer = state;
   const p = posts.find((x) => x.id === startId) || posts[0];
   navigate(p ? `/@${p.author.username}/video/${p.id}?suite=1` : '/');

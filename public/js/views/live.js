@@ -4,7 +4,7 @@
 // requêtes répétées, ce qui fonctionne sur tous les hébergeurs (Vercel compris).
 import { api, enc } from '../api.js';
 import { store } from '../store.js';
-import { navigate } from '../router.js';
+import { goBack } from '../router.js';
 import { h, icon, avatar, short, num, toast, emptyState, spinner, verifiedMark, duration, shareLink, plural, confirmDialog } from '../dom.js';
 
 const coinsLabel = (n) => plural(n, 'pièce', 'pièces');
@@ -56,7 +56,7 @@ export async function liveListView(ctx) {
   await load();
   const timer = setInterval(load, 15000);
   ctx.onCleanup(() => clearInterval(timer));
-  return h('div', { class: 'page live-list' }, h('header', { class: 'page-head' }, h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Retour', onclick: () => (history.length > 1 ? history.back() : navigate('/')) }, icon('back')), h('h1', null, 'LIVE'), h('span', { class: 'icon-btn' })), cta, list);
+  return h('div', { class: 'page live-list' }, h('header', { class: 'page-head' }, h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Retour', onclick: () => goBack('/') }, icon('back')), h('h1', null, 'LIVE'), h('span', { class: 'icon-btn' })), cta, list);
 }
 
 // ---------------------------------------------------------------------------
@@ -155,7 +155,7 @@ async function viewerView(ctx, username) {
     data = await api.get(`/api/live/user/${enc(username)}`);
   } catch (err) {
     ctx.title = 'LIVE — AURUM';
-    const closeX = h('button', { type: 'button', class: 'icon-btn live-close live-ended-close', 'aria-label': 'Fermer', onclick: () => (history.length > 1 ? history.back() : navigate('/live')) }, icon('x'));
+    const closeX = h('button', { type: 'button', class: 'icon-btn live-close live-ended-close', 'aria-label': 'Fermer', onclick: () => goBack('/live') }, icon('x'));
     const body = err.code === 'USER_NOT_FOUND'
       ? emptyState('user', 'Ce compte est introuvable', 'Le lien est peut-être incomplet, ou le compte a été supprimé.')
       : err.code === 'NOT_LIVE'
@@ -184,7 +184,7 @@ async function viewerView(ctx, username) {
     followBtn.hidden = true;
     api.post(`/api/live/${live.id}/event`, { type: 'follow' }).catch(() => {});
   });
-  const close = h('button', { type: 'button', class: 'icon-btn live-close', 'aria-label': 'Quitter le LIVE', onclick: () => (history.length > 1 ? history.back() : navigate('/live')) }, icon('x'));
+  const close = h('button', { type: 'button', class: 'icon-btn live-close', 'aria-label': 'Quitter le LIVE', onclick: () => goBack('/live') }, icon('x'));
   const more = h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Signaler ce LIVE', onclick: () => !needLogin('Connecte-toi pour signaler.') && reportDialog('live', live.id, 'Signaler ce LIVE') }, icon('flag'));
   const input = h('input', { class: 'live-input', type: 'text', maxlength: 150, placeholder: store.user ? 'Commenter…' : 'Connecte-toi pour commenter', 'aria-label': 'Commenter le LIVE', enterkeyhint: 'send' });
   const form = h('form', { class: 'live-form', onsubmit: async (e) => {
@@ -418,7 +418,7 @@ async function hostView(ctx) {
   const startBtn = h('button', { type: 'button', class: 'btn btn-primary btn-lg live-go' }, 'Passer en LIVE');
   const endBtn = h('button', { type: 'button', class: 'btn btn-danger btn-sm', hidden: true }, 'Terminer');
   // Pendant le LIVE, quitter l'écran termine le direct : on le demande d'abord
-  const leaveRoom = () => (history.length > 1 ? history.back() : navigate('/live'));
+  const leaveRoom = () => goBack('/live');
   const close = h('button', { type: 'button', class: 'icon-btn live-close', 'aria-label': 'Fermer', onclick: async () => {
     if (live && !(await confirmDialog('Terminer le LIVE ?', 'Quitter cet écran termine le direct pour tous tes spectateurs.', 'Terminer'))) return;
     if (live) await finish({ silent: true });

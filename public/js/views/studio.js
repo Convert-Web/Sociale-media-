@@ -2,7 +2,7 @@
 // courbe jour par jour d'un indicateur à la fois (survol pour le détail, tableau pour tout lire),
 // meilleures vidéos, derniers LIVE.
 import { api } from '../api.js';
-import { navigate } from '../router.js';
+import { goBack } from '../router.js';
 import { h, icon, short, num, emptyState, timeAgo, duration } from '../dom.js';
 import { tile } from '../components/grid.js';
 import { openViewer } from '../components/feed.js';
@@ -118,7 +118,7 @@ export async function studioView(ctx) {
   return h(
     'div',
     { class: 'page studio' },
-    h('header', { class: 'page-head' }, h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Retour', onclick: () => (history.length > 1 ? history.back() : navigate('/reglages')) }, icon('back')), h('h1', null, 'Studio créateur'), h('a', { href: '/creer', class: 'icon-btn', 'aria-label': 'Créer' }, icon('plus'))),
+    h('header', { class: 'page-head' }, h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Retour', onclick: () => goBack('/reglages') }, icon('back')), h('h1', null, 'Studio créateur'), h('a', { href: '/creer', class: 'icon-btn', 'aria-label': 'Créer' }, icon('plus'))),
     h('div', { class: 'chips' }, [7, 28, 60].map((n) => h('a', { href: `/studio?jours=${n}`, class: `chip${n === days ? ' on' : ''}` }, `${n} derniers jours`))),
     h('div', { class: 'kpis' },
       kpi('Vues', short(t.views), `${short(t.allViews)} au total`),

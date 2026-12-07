@@ -4,7 +4,7 @@
 // création d'une story (photo, vidéo ou texte sur fond de couleur).
 import { api, enc } from '../api.js';
 import { store } from '../store.js';
-import { navigate } from '../router.js';
+import { navigate, openLayer } from '../router.js';
 import { h, icon, avatar, timeAgo, toast, confirmDialog, shrinkImage, verifiedMark, emptyState, spinner } from '../dom.js';
 import { openSheet, closeSheet } from './sheet.js';
 import { readVideoInfo, uploadVideo, isVideoFile, noSave, sound } from './video.js';
@@ -87,8 +87,12 @@ export async function openUserStories(username, { startId = null, onClose = null
 // ---------------------------------------------------------------------------
 // Lecteur plein écran
 // ---------------------------------------------------------------------------
+let activeViewer = null;
+let activeComposer = null;
+
 export function openViewer(groups, groupIndex = 0, { onClose = null, startAt = null } = {}) {
   if (!groups.length) return;
+  activeViewer?.close(); // lecteur déjà ouvert : fermé proprement (écouteurs, bouton retour)
   document.querySelector('.sv')?.remove();
   let gi = groupIndex;
   // Première story non vue du compte (sinon la première)
@@ -124,9 +128,11 @@ export function openViewer(groups, groupIndex = 0, { onClose = null, startAt = n
   const story = () => group().stories[si];
   const paused = () => held || typing || sheetOpen || document.hidden;
 
+  let leave = null;
   function close() {
     if (closed) return;
     closed = true;
+    leave?.();
     cancelAnimationFrame(raf);
     video.pause();
     video.removeAttribute('src');
@@ -480,6 +486,8 @@ export function openViewer(groups, groupIndex = 0, { onClose = null, startAt = n
   document.addEventListener('visibilitychange', onVisibility);
 
   document.body.append(root);
+  leave = openLayer(close); // bouton retour du téléphone : ferme les stories
+  activeViewer = { close };
   show();
   raf = requestAnimationFrame(tick);
   closeBtn.focus({ preventScroll: true });
@@ -550,6 +558,7 @@ async function renderTextStory(text, bg) {
 
 export function openComposer() {
   if (!store.user) return navigate('/connexion');
+  activeComposer?.close();
   document.querySelector('.sc')?.remove();
   const S = { mode: null, file: null, info: null, url: null, bg: BACKGROUNDS[0], busy: false };
   const fileInput = h('input', { type: 'file', accept: 'image/*,video/*', class: 'visually-hidden', tabindex: '-1', 'aria-hidden': 'true' });
@@ -569,8 +578,11 @@ export function openComposer() {
     if (S.url) URL.revokeObjectURL(S.url);
     S.url = null;
   };
+  let leave = null;
   function close() {
     if (S.busy) return;
+    leave?.();
+    leave = null;
     revoke();
     document.removeEventListener('keydown', onKey);
     root.remove();
@@ -696,6 +708,8 @@ export function openComposer() {
   });
 
   document.body.append(root);
+  leave = openLayer(close);
+  activeComposer = { close };
   choose();
   return { close };
 }

@@ -2,7 +2,7 @@
 // Aussi utilisé pour une vidéo ouverte par son lien (/@nom/video/123) et pour l'onglet « Amis ».
 import { api, enc } from '../api.js';
 import { store } from '../store.js';
-import { navigate } from '../router.js';
+import { goBack } from '../router.js';
 import { h, icon, avatar, emptyState, toast, syncThemeColor, logoMark, deName } from '../dom.js';
 import { verticalFeed } from '../components/feed.js';
 import { takeReels, pendingReels, prefetchReels, saveUpcoming } from '../components/video.js';
@@ -219,7 +219,7 @@ export async function videoView(ctx) {
 }
 
 function backBar() {
-  return h('header', { class: 'feed-top single' }, h('button', { type: 'button', class: 'top-icon', 'aria-label': 'Retour', onclick: () => (history.length > 1 ? history.back() : navigate('/')) }, icon('back')), h('span'), h('a', { href: '/recherche', class: 'top-icon', 'aria-label': 'Rechercher' }, icon('search')));
+  return h('header', { class: 'feed-top single' }, h('button', { type: 'button', class: 'top-icon', 'aria-label': 'Retour', onclick: () => goBack('/') }, icon('back')), h('span'), h('a', { href: '/recherche', class: 'top-icon', 'aria-label': 'Rechercher' }, icon('search')));
 }
 
 // Onglet « Amis » : vidéos des abonnements réciproques, et comptes à découvrir

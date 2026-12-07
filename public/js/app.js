@@ -2,7 +2,7 @@
 // sur ordinateur), connexion à la demande, temps réel.
 import { api, enc } from './api.js';
 import { store, connectRealtime, disconnectRealtime } from './store.js';
-import { navigate, setRenderer, compile } from './router.js';
+import { navigate, setRenderer, compile, popLayer, closeLayers } from './router.js';
 import { h, icon, avatar, spinner, emptyState, closeModal, closeModals, modalOpen, closeMenu, toast, popMenu, logoMark, modal, syncThemeColor } from './dom.js';
 import { openSheet, closeSheet, sheetOpen } from './components/sheet.js';
 import { installFormValidation } from './forms.js';
@@ -361,6 +361,7 @@ async function render(opts = {}) {
   closeModals();
   closeMenu();
   closeSheet();
+  closeLayers(); // stories, photo agrandie… restées ouvertes
   for (const fn of cleanups.splice(0)) {
     try {
       fn();
@@ -498,6 +499,8 @@ window.addEventListener('vibz:url', () => {
 });
 
 window.addEventListener('popstate', () => {
+  // Bouton retour avec une fenêtre ouverte : seule la fenêtre se ferme
+  if (popLayer()) return;
   if (location.pathname + location.search === lastLocation) return;
   render({ pop: true });
 });

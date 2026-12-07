@@ -3,7 +3,7 @@
 import { api, enc } from '../api.js';
 import { store } from '../store.js';
 import { navigate } from '../router.js';
-import { h, icon, avatar, toast, debounce } from '../dom.js';
+import { h, icon, avatar, toast, debounce, copyWithToast } from '../dom.js';
 import { openSheet, closeSheet } from './sheet.js';
 import { needLogin, toggleRepost, postPath } from './actions.js';
 import { reportDialog } from './report.js';
@@ -147,12 +147,7 @@ export function openShare(post, { onShared, onOptions, onNotInterested } = {}) {
     'div',
     { class: 'share-apps' },
     app('link', 'Copier le lien', async () => {
-      try {
-        await navigator.clipboard.writeText(url);
-        toast('Lien copié');
-      } catch {
-        toast(url);
-      }
+      await copyWithToast(url, 'Lien copié');
       counted(post, 'copy', onShared);
     }, 'c-link'),
     navigator.share ? app('share', 'Plus…', async () => {
