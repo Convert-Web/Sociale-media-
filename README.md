@@ -51,7 +51,7 @@ discrète autour des lettres et des icônes. Titres en Bricolage Grotesque, text
 | **Confidentialité, sécurité** | Compte privé, vidéos aimées visibles ou non, blocages, filtre automatique des propos (refus ou avertissement + signalement), export des données (RGPD), suppression du compte, mots de passe chiffrés (scrypt), sessions httpOnly, protection CSRF, limitation des tentatives, CSP stricte, vérification binaire des fichiers, âge minimal de 13 ans. Un compte par numéro de téléphone (seule une empreinte est gardée ; vérification par SMS possible). Fichiers des vidéos privées réservés à ceux qui peuvent les voir, y compris par les sons. Vues, partages et temps regardé impossibles à gonfler par des appels répétés. |
 | **Administration** | Vue d'ensemble (comptes, vidéos, vues, LIVE, ventes, espace vidéo), signalements (supprimer, arrêter un LIVE, suspendre), comptes (badge vérifié, suspension, administrateurs), publications, audience sans cookie, informations légales, contenu de démonstration, erreurs des navigateurs. |
 | **Page d'entrée** | Sans compte, on arrive d'abord sur une page d'entrée (« Créer un compte », « Déjà inscrit ? Se connecter ») : le fil, l'Actu, les profils et les liens partagés sont réservés aux membres. En haut, les vraies vidéos publiques d'AURUM en éventail, qui arrivent puis flottent doucement, avec l'émoji de chaque publication en autocollant ; celle du milieu joue en boucle, sans le son, sur un bon réseau (vidéo de 10 Mo au plus, téléchargée par morceaux comme dans le fil, arrêtée dès qu'on quitte la page), sinon son image ; rien ne bouge si le téléphone demande moins d'animations. Bouton couleur or ; sur ordinateur, l'éventail à gauche et le texte à droite. L'écran de démarrage est noir lui aussi (comme avant le fil), sans éclair clair. Un lien partagé est gardé en mémoire (« Connecte-toi pour voir la vidéo de @… ») et s'ouvre juste après la connexion ou l'inscription. L'aide et les pages légales restent ouvertes. |
-| **Application** | Thème clair / sombre (fil toujours sombre), installable (icônes, plein écran), **mises à jour automatiques** (nouvelle version cherchée toutes les minutes et à chaque réponse du serveur, téléchargée en arrière-plan, mise en place d'un bloc quand l'application passe en arrière-plan, à l'ouverture ou au changement d'écran ; jamais pendant un envoi, à la caméra, en LIVE ou pendant qu'on écrit), pages légales (mentions, CGU, CGV des pièces, confidentialité), aide et règles de la communauté. |
+| **Application** | Thème clair / sombre (fil toujours sombre), **bouton « Installer l'appli »** (page d'entrée, menu du profil, Réglages, Aide, barre latérale sur ordinateur ; caché une fois l'appli installée) : sur Android et sur ordinateur (Chrome, Edge, Samsung Internet), il ouvre la fenêtre d'installation du navigateur, l'appli se télécharge et rejoint l'écran d'accueil ou les applications, avec son icône ; sur iPhone et iPad, Apple réserve les téléchargements à l'App Store, alors un guide montre où toucher dans Safari (Partager → « Sur l'écran d'accueil », selon l'appareil et la version d'iOS) ; sur Mac, « Ajouter au Dock » ; ouvert depuis Instagram, TikTok ou Snapchat, il explique comment rouvrir AURUM dans le vrai navigateur (avec « Copier le lien »). **Mises à jour automatiques** (nouvelle version cherchée toutes les minutes et à chaque réponse du serveur, téléchargée en arrière-plan, mise en place d'un bloc quand l'application passe en arrière-plan, à l'ouverture ou au changement d'écran ; jamais pendant un envoi, à la caméra, en LIVE ou pendant qu'on écrit), pages légales (mentions, CGU, CGV des pièces, confidentialité), aide et règles de la communauté. |
 
 ## Qualité, sécurité, conformité
 
@@ -189,7 +189,7 @@ dimensionnés pour une communauté qui démarre :
 npm test
 ```
 
-147 tests d'intégration (vrai serveur, base temporaire) couvrent :
+156 tests d'intégration (vrai serveur, base temporaire) couvrent :
 
 - **Comptes** : inscription (âge, mot de passe, conditions, numéro de téléphone, code SMS), connexion,
   blocage après des essais ratés, mot de passe oublié, export des données, suppression du compte.
@@ -220,6 +220,10 @@ npm test
   serveur ensuite, oubliées quand une action les rend périmées (et seulement celles-là).
 - **Page d'entrée** : vidéos montrées (avec une image, 5 au plus, une vidéo légère au milieu) et
   émoji choisi comme autocollant (drapeaux, teintes et familles compris ; jamais ©, ® ou ™).
+- **Installer l'appli** : la bonne façon selon l'appareil (fenêtre du navigateur sur Android et
+  ordinateur, guide Safari sur iPhone et iPad, iOS 26 compris, Chrome sur iPhone, Dock sur Mac,
+  rouvrir depuis Instagram avec le lien à copier, rien sous Firefox), installation acceptée ou
+  refusée, boutons cachés une fois l'appli installée.
 
 ## Architecture
 
@@ -245,6 +249,7 @@ public/
   index.html, css/      Interface (application monopage, sans étape de compilation)
   js/components/        Fil vertical, lecteur, commentaires, partage, montage, envoi…
   js/prefetch.js        Écrans, photos et débuts de vidéos préparés d'avance (avec js/api.js)
+  js/install.js         « Installer l'appli » : installation du navigateur, ou guide selon l'appareil
   js/views/             Accueil, Explorer, recherche, profil, création, LIVE, messages…
   demo/                 Vidéos de démonstration générées (scripts/make-demo.js)
 scripts/                Génération de la démo, ajout de la démo dans la base

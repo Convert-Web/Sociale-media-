@@ -10817,3 +10817,190 @@ body.has-player .main {
   font-size: 11.5px;
   font-weight: 700;
 }
+
+/* ── Installer l'application ─────────────────────────────────────────── */
+/* Page d'entrée : bouton discret en haut à droite (la page reste sombre) */
+.land-install {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 0 14px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.14);
+  color: #fff;
+  font-size: 14px;
+  font-weight: 650;
+  white-space: nowrap;
+  transition: background 0.15s, transform 0.12s;
+}
+.land-install:hover {
+  background: rgba(255, 255, 255, 0.22);
+}
+.land-install:active {
+  transform: scale(0.97);
+}
+.set-install {
+  padding-top: 0;
+}
+/* Fenêtre « Installer AURUM » : guide pas à pas ou installation en cours */
+.inst {
+  display: grid;
+  gap: 18px;
+  padding: 6px 4px 10px;
+}
+.inst-app {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.inst-icon {
+  position: relative;
+  flex: none;
+  width: 56px;
+  height: 56px;
+}
+.inst-icon img {
+  width: 100%;
+  height: 100%;
+  border-radius: 23%;
+  box-shadow: 0 0 0 1px var(--line);
+}
+.inst-check {
+  position: absolute;
+  right: -5px;
+  bottom: -5px;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: var(--ok);
+  color: #fff;
+  box-shadow: 0 0 0 2px var(--card);
+}
+.inst-check .icon {
+  width: 15px;
+  height: 15px;
+  stroke-width: 3;
+}
+.inst-app b {
+  display: block;
+  font-size: 17px;
+  font-weight: 750;
+}
+.inst-app small {
+  color: var(--muted);
+  font-size: 13px;
+}
+.inst-lead,
+.inst-note {
+  margin: 0;
+  color: var(--fg-2);
+  font-size: 14.5px;
+  line-height: 1.45;
+}
+.inst-note {
+  color: var(--muted);
+  font-size: 13.5px;
+}
+.inst-steps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 16px;
+}
+.inst-steps li {
+  display: grid;
+  grid-template-columns: 28px 1fr;
+  gap: 12px;
+  align-items: start;
+}
+.inst-num {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: var(--primary-fill);
+  color: var(--on-primary);
+  font-size: 14px;
+  font-weight: 750;
+}
+.inst-steps b {
+  display: block;
+  padding-top: 3px;
+  font-size: 15.5px;
+  font-weight: 650;
+  line-height: 1.45;
+}
+.inst-steps small {
+  display: block;
+  margin-top: 3px;
+  color: var(--muted);
+  font-size: 13.5px;
+  line-height: 1.45;
+}
+/* Le bouton à toucher, dessiné dans la phrase */
+.inst-glyph {
+  display: inline-grid;
+  place-items: center;
+  min-width: 26px;
+  height: 26px;
+  margin: -4px 1px;
+  padding: 0 4px;
+  border-radius: 7px;
+  background: var(--bg-2);
+  color: var(--primary);
+  vertical-align: middle;
+}
+.inst-dots {
+  font-size: 14px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  line-height: 1;
+}
+.inst-foot {
+  display: grid;
+  gap: 8px;
+}
+.inst-wait {
+  display: grid;
+  gap: 10px;
+}
+.inst-state {
+  font-size: 16px;
+  font-weight: 700;
+}
+.inst-progress {
+  height: 5px;
+  border-radius: 3px;
+  background: var(--bg-3);
+  overflow: hidden;
+}
+.inst-progress::after {
+  content: '';
+  display: block;
+  width: 38%;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--grad);
+  animation: inst-bar 1.3s ease-in-out infinite;
+}
+@keyframes inst-bar {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(270%);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .inst-progress::after {
+    width: 100%;
+    animation: none;
+    opacity: 0.6;
+  }
+}

@@ -2,6 +2,7 @@
 import { store } from '../store.js';
 import { goBack } from '../router.js';
 import { h, icon } from '../dom.js';
+import { installButton } from '../install.js';
 
 const back = () => h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Retour', onclick: () => goBack(store.user ? '/reglages' : '/') }, icon('back'));
 const qa = (q, ...a) => h('details', { class: 'faq' }, h('summary', null, q), h('div', { class: 'faq-a' }, ...a.map((x) => (typeof x === 'string' ? h('p', null, x) : x))));
@@ -32,8 +33,11 @@ export function helpView(ctx) {
     h('h2', { class: 'section-title' }, 'Compte et confidentialité'),
     qa('Compte privé', 'Réglages → Confidentialité → Compte privé : seules les personnes que tu acceptes voient tes vidéos. Pour chaque vidéo, tu choisis aussi qui la voit (tout le monde, tes amis, ou toi uniquement).'),
     qa('Bloquer ou signaler', 'Depuis un profil (« … ») : Bloquer empêche ce compte de te voir, te suivre, te commenter et t’écrire. Signaler transmet le contenu à l’équipe de modération, de façon anonyme.'),
-    qa('Notifications', 'Réglages → Notifications. Sur iPhone, ajoute d’abord AURUM à l’écran d’accueil (Partager → Sur l’écran d’accueil), puis ouvre-le depuis l’icône.'),
-    qa('Installer l’application', 'Sur Android et ordinateur : menu du navigateur → « Installer l’application ». Sur iPhone : Partager → « Sur l’écran d’accueil ». AURUM s’ouvre alors en plein écran, comme une application.'),
+    qa('Notifications', 'Réglages → Notifications. Sur iPhone, installe d’abord AURUM (voir ci-dessous), puis ouvre-la depuis son icône.'),
+    qa('Installer l’application',
+      'Sur Android et sur ordinateur, « Installer l’appli » ouvre la fenêtre d’installation du navigateur : AURUM se télécharge et rejoint tes applis, avec son icône.',
+      'Sur iPhone, Apple réserve les téléchargements à l’App Store : AURUM s’installe depuis Safari, avec Partager → « Sur l’écran d’accueil ». Le bouton te montre où toucher.',
+      installButton((open) => h('p', null, h('button', { type: 'button', class: 'btn btn-primary btn-sm', onclick: open }, icon('download', 'icon-sm'), 'Installer l’appli')))),
     h('h2', { class: 'section-title', id: 'apparence' }, 'Apparence'),
     h('p', { class: 'muted' }, 'Clair, sombre ou comme l’appareil : Réglages → Apparence. Le fil des vidéos reste toujours sombre.'),
     h('p', { class: 'help-links' }, h('a', { href: '/regles' }, 'Règles de la communauté'), ' · ', h('a', { href: '/cgu' }, 'Conditions d’utilisation'), ' · ', h('a', { href: '/confidentialite' }, 'Confidentialité'), ' · ', h('a', { href: '/mentions-legales' }, 'Contact')),

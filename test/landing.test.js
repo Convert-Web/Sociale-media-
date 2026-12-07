@@ -19,8 +19,9 @@ before(async () => {
   const stubs = {
     'router.js': 'export const safePath = (p, d) => p || d;\n',
     'api.js': 'export const api = { get: async () => ({}) };\nexport const enc = encodeURIComponent;\n',
-    'dom.js': 'export const h = () => ({});\nexport const avatar = () => ({});\nexport const logoMark = () => ({});\nexport const syncThemeColor = () => {};\nexport const verifiedMark = () => ({});\n',
+    'dom.js': 'export const h = () => ({});\nexport const icon = () => ({});\nexport const avatar = () => ({});\nexport const logoMark = () => ({});\nexport const syncThemeColor = () => {};\nexport const verifiedMark = () => ({});\n',
     'prefetch.js': 'export const goodNetwork = () => true;\n',
+    'install.js': 'export const installButton = (make) => make(() => {});\n',
     'components/invite.js': 'export const rememberInvite = () => {};\nexport const pendingInvite = () => null;\n',
     'components/video.js': 'export const noSave = (e) => e;\nexport const preloadVideo = () => null;\nexport const relaxPreload = () => {};\nexport const setSource = () => {};\nexport const PRIO = { later: 2 };\n',
   };

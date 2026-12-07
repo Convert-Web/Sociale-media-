@@ -11,6 +11,7 @@ import { userRow } from '../components/userlist.js';
 import { logout, passwordInput } from './auth.js';
 import { fieldError } from '../forms.js';
 import { validatePasswordHint } from './onboarding.js';
+import { installButton, installApp, installHint } from '../install.js';
 
 const back = (to = '/reglages') => h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Retour', onclick: () => navigate(to) }, icon('back'));
 const head = (title, to) => h('header', { class: 'page-head' }, back(to), h('h1', null, title), h('span', { class: 'icon-btn' }));
@@ -132,10 +133,10 @@ export async function settingsView(ctx) {
       const st = await pushState();
       const texts = {
         unsupported: 'Ce navigateur ne gère pas les notifications.',
-        install: 'Sur iPhone : ajoute d’abord AURUM à l’écran d’accueil (Partager → Sur l’écran d’accueil), puis ouvre-le depuis l’icône.',
+        install: 'Sur iPhone, les notifications arrivent dans l’appli installée : installe AURUM, puis ouvre-la depuis son icône.',
         denied: 'Les notifications sont bloquées pour ce site dans les réglages du navigateur.',
       };
-      if (texts[st]) return pushRow.replaceChildren(h('p', { class: 'muted small pad' }, texts[st]));
+      if (texts[st]) return pushRow.replaceChildren(h('p', { class: 'muted small pad' }, texts[st]), st === 'install' ? h('div', { class: 'pad set-install' }, h('button', { type: 'button', class: 'btn btn-primary btn-sm', onclick: () => installApp() }, icon('download', 'icon-sm'), 'Installer l’application')) : '');
       const t = toggle('Notifications sur cet appareil', st === 'on', 'Messages, abonnés, commentaires, LIVE…');
       t.input.addEventListener('change', async () => {
         try {
@@ -188,6 +189,7 @@ export async function settingsView(ctx) {
   }
 
   return h('div', { class: 'page settings' }, head('Réglages et confidentialité', `/@${u.username}`),
+    installButton((open) => group(null, h('button', { type: 'button', class: 'set-row', onclick: open }, h('span', { class: 'set-ic' }, icon('download')), h('span', { class: 'set-text' }, 'Installer l’application', h('small', null, installHint()))))),
     group('Compte', link('/reglages/compte', 'user', 'Compte', u.email), link('/reglages/confidentialite', 'lock', 'Confidentialité', s.privateAccount ? 'Compte privé' : 'Compte public'), link('/reglages/notifications', 'bell', 'Notifications'), link('/reglages/apparence', 'moon', 'Apparence')),
     group('Créer et gagner', link('/studio', 'creator', 'Studio créateur', 'Statistiques de tes vidéos'), link('/portefeuille', 'wallet', 'Portefeuille', `${u.coins} pièce${u.coins > 1 ? 's' : ''}`)),
     u.isAdmin ? group('Administration', link('/admin', 'shield', 'Administration')) : null,
