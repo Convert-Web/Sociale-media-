@@ -9,6 +9,7 @@ import { h, icon, avatar, toast, spinner, emptyState, short, duration, shrinkIma
 import { openSheet, closeSheet } from '../components/sheet.js';
 import { readVideoInfo, isVideoFile, maxSeconds, reportImportIssue } from '../components/video.js';
 import { sendInBackground } from '../components/uploads.js';
+import { warmNsfw, looksExplicit } from '../nsfw.js';
 import { markSending, subjectAnswered } from './subject.js';
 import { FILTERS, filterCss, fxLayer, paintOverlays, overlayEl, TEXT_COLORS, STICKERS } from '../components/fx.js';
 import { recorderMime, extFor, loadVideoBlob, mixSound, duet as composeDuet, stitch as composeStitch, frameAt, mediaFor, onScreen } from '../components/compose.js';
@@ -1234,6 +1235,8 @@ export async function createView(ctx) {
       }
     });
     publish.addEventListener('click', () => doPublish(publish));
+    // Contrôle des images préparé d'avance (sauf en mode économie de données)
+    if (S.mode !== 'text' && !navigator.connection?.saveData) warmNsfw().catch(() => {});
     const el = h('div', { class: 'post-step' },
       h('header', { class: 'page-head' }, h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Retour', onclick: () => (S.mode === 'video' ? editStep() : S.mode === 'photo' ? photoStep() : textStep()) }, icon('back')), h('h1', null, 'Publier'), h('span', { class: 'icon-btn' })),
       h('div', { class: 'post-top' }, h('div', { class: 'post-desc-wrap' }, body, count, h('div', { class: 'post-insert' }, h('button', { type: 'button', class: 'chip', onclick: () => insert('#') }, '# Hashtags'), h('button', { type: 'button', class: 'chip', onclick: () => insert('@') }, '@ Mentionner'))), coverBtn || photoPreview || textPreview),
@@ -1351,18 +1354,26 @@ export async function createView(ctx) {
       }
       if (S.mode === 'photo') {
         const overlay = progressOverlay('Envoi des photos…');
-        const urls = [];
-        for (const [i, f] of S.photos.entries()) {
-          const fd = new FormData();
-          fd.append('image', await shrinkImage(f, 2560, 0.92), 'photo.jpg');
-          urls.push((await api.post('/api/media', fd)).url);
-          overlay.set((i + 1) / S.photos.length);
+        let post;
+        try {
+          const photos = [];
+          for (const f of S.photos) photos.push(await shrinkImage(f, 2560, 0.92));
+          // Contrôle des images pendant l'envoi : une photo pornographique est publiée masquée
+          const check = looksExplicit(photos);
+          const urls = [];
+          for (const [i, photo] of photos.entries()) {
+            const fd = new FormData();
+            fd.append('image', photo, 'photo.jpg');
+            urls.push((await api.post('/api/media', fd)).url);
+            overlay.set((i + 1) / photos.length);
+          }
+          ({ post } = await api.post('/api/posts', { ...common, images: urls, review: (await check) === true }));
+        } finally {
+          overlay.remove();
         }
-        const { post } = await api.post('/api/posts', { ...common, images: urls });
-        overlay.remove();
         await done();
         if (answered(post)) return;
-        toast('Publié !');
+        toast(post.held ? 'Publié : visible par toi seul en attendant une vérification' : 'Publié !');
         return navigate(`/@${me.username}/video/${post.id}`, { replace: true });
       }
       // Vidéo : montage dans le navigateur si besoin (son ajouté, Duo, Stitch), puis envoi en arrière-plan
@@ -1393,13 +1404,16 @@ export async function createView(ctx) {
       };
       const subjectId = S.subject?.id || null;
       if (subjectId) markSending(subjectId);
+      // Contrôle des images pendant l'envoi : couverture et trois moments de la vidéo
+      const check = checkVideo(file, info);
       sendInBackground({
         file,
         info,
         title: S.body.trim().slice(0, 40) || (subjectId ? 'Ta réponse' : 'Ta vidéo'),
         finish: async (video) => {
-          const { post } = await api.post('/api/posts', { ...payload, videoId: video.id });
+          const { post } = await api.post('/api/posts', { ...payload, videoId: video.id, review: (await check) === true });
           if (post.subject) subjectAnswered();
+          if (post.held) return { href: `/@${me.username}/video/${post.id}`, message: 'Ta vidéo est envoyée : elle sera visible après une vérification.', post };
           return post.subject
             ? { href: `/sujet/${post.subject.id}`, message: 'Ta réponse est en ligne : découvre celles des autres !', post }
             : { href: `/@${me.username}/video/${post.id}`, message: 'Ta vidéo est en ligne !', post };
@@ -1417,6 +1431,14 @@ export async function createView(ctx) {
       toast(err.message, 'error');
     }
   }
+  // Images de la vidéo soumises au contrôle (une à la fois : plus sûr sur iPhone)
+  async function checkVideo(file, info) {
+    const frames = [info?.poster || null];
+    const length = Number(info?.duration) || 0;
+    for (const at of length ? [0.2, 0.5, 0.8] : []) frames.push(await frameAt(file, at * length, { maxDim: 448 }).catch(() => null));
+    return looksExplicit(frames);
+  }
+
   async function done() {
     if (S.draftId) await deleteDraft(S.draftId);
     S.file = null;

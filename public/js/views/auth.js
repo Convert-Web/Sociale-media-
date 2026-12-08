@@ -119,6 +119,40 @@ export function signupView(ctx) {
     smsCode.required = on;
   };
   askCode(Boolean(store.config?.phoneVerification));
+  // Code reçu par e-mail : demandé une fois le formulaire envoyé (le serveur l'envoie alors)
+  const mailCode = h('input', { class: 'input', type: 'text', inputmode: 'numeric', autocomplete: 'one-time-code', maxlength: 7, placeholder: '123456', dataset: { missing: 'Entre le code reçu par e-mail.' } });
+  const mailHint = h('small', { class: 'field-hint' });
+  const resend = h('button', { type: 'button', class: 'btn btn-ghost btn-sm' }, 'Renvoyer le code');
+  const mailBlock = h('div', { class: 'form-stack', hidden: true }, field('Code reçu par e-mail', mailCode, mailHint), resend);
+  let mailTimer = null;
+  const showMailCode = (address) => {
+    mailBlock.hidden = false;
+    mailCode.required = true;
+    mailHint.textContent = `Envoyé à ${address}. Valable 15 minutes (pense aux indésirables).`;
+    clearTimeout(mailTimer);
+    resend.disabled = true;
+    mailTimer = setTimeout(() => (resend.disabled = false), 60e3);
+  };
+  // Adresse corrigée : un nouveau code partira avec le formulaire
+  email.addEventListener('input', () => {
+    if (mailBlock.hidden) return;
+    mailBlock.hidden = true;
+    mailCode.required = false;
+    mailCode.value = '';
+  });
+  resend.addEventListener('click', async () => {
+    error.clear();
+    resend.disabled = true;
+    try {
+      await api.post('/api/auth/email/code', { email: email.value.trim(), website: trap.value, elapsed: Date.now() - shownAt });
+      toast('Nouveau code envoyé');
+      showMailCode(email.value.trim());
+      mailCode.focus();
+    } catch (err) {
+      resend.disabled = false;
+      error.show(err.message);
+    }
+  });
   const username = h('input', { class: 'input', type: 'text', autocomplete: 'username', minlength: 2, maxlength: 24, placeholder: 'nom_utilisateur', autocapitalize: 'none', spellcheck: 'false' });
   const HINT = 'Lettres sans accent, chiffres, « _ » et « . » — modifiable ensuite.';
   const userHint = h('small', { class: 'field-hint' }, HINT);
@@ -200,7 +234,7 @@ export function signupView(ctx) {
     }
   });
   // Erreur du serveur : sous le champ concerné quand on sait lequel
-  const FIELD_OF = { PHONE_INVALID: () => phone, PHONE_TAKEN: () => phone, SMS_CODE: () => smsCode, USERNAME_TAKEN: () => username, USERNAME_INVALID: () => username, EMAIL_TAKEN: () => email, EMAIL_INVALID: () => email, PASSWORD_WEAK: () => pw.input, BIRTHDATE: () => day, TOO_YOUNG: () => day, TERMS: () => terms };
+  const FIELD_OF = { PHONE_INVALID: () => phone, PHONE_TAKEN: () => phone, SMS_CODE: () => smsCode, MAIL_CODE: () => mailCode, USERNAME_TAKEN: () => username, USERNAME_INVALID: () => username, EMAIL_TAKEN: () => email, EMAIL_INVALID: () => email, PASSWORD_WEAK: () => pw.input, BIRTHDATE: () => day, TOO_YOUNG: () => day, TERMS: () => terms };
   const form = h(
     'form',
     {
@@ -213,11 +247,12 @@ export function signupView(ctx) {
         submit.disabled = true;
         const birthdate = `${year.value}-${String(month.value).padStart(2, '0')}-${String(day.value).padStart(2, '0')}`;
         try {
-          const { user } = await api.post('/api/auth/signup', {
+          const sent = await api.post('/api/auth/signup', {
             birthdate,
             email: email.value.trim(),
             phone: phone.value.trim(),
             smsCode: smsBlock.hidden ? undefined : smsCode.value.trim(),
+            emailCode: mailBlock.hidden ? undefined : mailCode.value.trim(),
             username: chosen,
             displayName: name.value.trim() || chosen,
             password: pw.input.value,
@@ -226,12 +261,23 @@ export function signupView(ctx) {
             website: trap.value,
             elapsed: Date.now() - shownAt,
           });
+          // Tout est bon : il reste à confirmer l'adresse avec le code envoyé
+          if (sent.codeSent) {
+            submit.disabled = false;
+            showMailCode(sent.email);
+            toast('Code envoyé par e-mail');
+            mailCode.focus({ preventScroll: true });
+            mailBlock.scrollIntoView({ block: 'center', behavior: 'smooth' });
+            return;
+          }
+          const { user } = sent;
           clearInvite();
           toast(`Bienvenue sur AURUM, ${user.displayName} !`);
           await afterAuth(ctx, user, { fresh: true });
         } catch (err) {
           submit.disabled = false;
           if (err.code === 'SMS_CODE') askCode(true);
+          if (err.code === 'MAIL_CODE' && mailBlock.hidden) showMailCode(email.value.trim());
           const el = FIELD_OF[err.code]?.();
           if (el === username) {
             // Au même endroit que la vérification en direct : un seul message sous le champ
@@ -244,7 +290,7 @@ export function signupView(ctx) {
       },
     },
     h('div', { class: 'field' }, h('span', null, 'Date de naissance'), h('div', { class: 'dob' }, day, month, year), h('small', { class: 'field-hint' }, 'Elle n’apparaîtra pas sur ton profil.')),
-    field('E-mail', email),
+    field('E-mail', email, store.config?.emailVerification ? h('small', { class: 'field-hint' }, 'Tu recevras un code pour la confirmer.') : null),
     field('Numéro de téléphone', phone, h('small', { class: 'field-hint' }, 'Un seul compte par numéro. Il n’apparaît pas sur ton profil.')),
     smsBlock,
     field('Nom d’utilisateur', username, userHint),
@@ -252,6 +298,7 @@ export function signupView(ctx) {
     field('Mot de passe', pw.el, h('small', { class: 'field-hint' }, PASSWORD_HINT)),
     trap,
     h('label', { class: 'check' }, terms, h('span', null, 'J’accepte les ', h('a', { href: '/cgu', target: '_blank' }, 'conditions d’utilisation'), ' et la ', h('a', { href: '/confidentialite', target: '_blank' }, 'politique de confidentialité'), '.')),
+    mailBlock,
     error.el,
     submit,
   );

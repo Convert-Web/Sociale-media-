@@ -19,7 +19,7 @@ const FRIEND_OF = (col) => `(EXISTS (SELECT 1 FROM follows f1 WHERE f1.follower_
 
 // Publication visible par le spectateur v (p = publication, u = auteur)
 const VISIBLE = `(p.user_id = v.id OR (
-  u.banned_at IS NULL AND u.is_bot = 0
+  p.held = 0 AND u.banned_at IS NULL AND u.is_bot = 0
   AND (p.privacy = 'public' OR (p.privacy = 'friends' AND ${FRIEND_OF('p.user_id')}))
   AND (u.private_account = 0 OR EXISTS (SELECT 1 FROM follows fa WHERE fa.follower_id = v.id AND fa.followee_id = p.user_id))
   AND NOT ${BLOCKED_WITH('p.user_id')}
@@ -49,8 +49,8 @@ const USER_SELECT = `
   SELECT u.*,
     (SELECT COUNT(*) FROM follows f WHERE f.followee_id = u.id) AS followers_count,
     (SELECT COUNT(*) FROM follows f WHERE f.follower_id = u.id) AS following_count,
-    (SELECT COUNT(*) FROM likes l JOIN posts lp ON lp.id = l.post_id WHERE lp.user_id = u.id) AS likes_count,
-    (SELECT COUNT(*) FROM posts cp WHERE cp.user_id = u.id AND (cp.user_id = v.id OR cp.privacy = 'public')) AS posts_count,
+    (SELECT COALESCE(SUM(lp.n_likes), 0) FROM posts lp WHERE lp.user_id = u.id) AS likes_count,
+    (SELECT COUNT(*) FROM posts cp WHERE cp.user_id = u.id AND (cp.user_id = v.id OR (cp.privacy = 'public' AND cp.held = 0))) AS posts_count,
     EXISTS(SELECT 1 FROM follows f WHERE f.follower_id = v.id AND f.followee_id = u.id) AS is_following,
     EXISTS(SELECT 1 FROM follows f WHERE f.follower_id = u.id AND f.followee_id = v.id) AS follows_you,
     EXISTS(SELECT 1 FROM follow_requests r WHERE r.requester_id = v.id AND r.target_id = u.id) AS requested,
@@ -132,20 +132,17 @@ function selfUser(ctx, u) {
 const POST_SELECT = `
   SELECT p.id, p.body, p.image, p.created_at, p.edited_at, p.user_id, p.flagged, p.video_id, p.sound_id, p.privacy,
          p.allow_comments, p.allow_duet, p.allow_stitch, p.allow_download, p.category, p.fx, p.bg, p.duet_of, p.stitch_of,
-         p.pinned_at, p.pinned_comment_id, p.share_count, p.guest_views,
-         vid.mime AS v_mime, vid.width AS v_width, vid.height AS v_height, vid.duration AS v_duration, vid.size AS v_size,
+         p.pinned_at, p.pinned_comment_id, p.share_count, p.guest_views, p.held,
+         vid.mime AS v_mime, vid.storage AS v_storage, vid.width AS v_width, vid.height AS v_height, vid.duration AS v_duration, vid.size AS v_size,
          u.username, u.display_name, u.avatar, u.verified_at, u.private_account,
          s.title AS s_title, s.post_id AS s_post_id, s.video_id AS s_video_id, s.cover AS s_cover, s.duration AS s_duration,
-         su.username AS s_username, su.display_name AS s_display_name, su.avatar AS s_avatar, sv.mime AS s_mime,
+         su.username AS s_username, su.display_name AS s_display_name, su.avatar AS s_avatar, sv.mime AS s_mime, sv.storage AS s_storage,
          ${SOUND_OPEN} AS s_open,
          dp.id AS d_id, du.username AS d_username, du.display_name AS d_display_name,
          p.journal_id, ji.title AS actu_title, ji.site_name AS actu_site, ji.kind AS actu_kind,
          p.subject_id, sj.title AS subject_title, sj.winner_post_id AS subject_winner,
-         (SELECT COUNT(*) FROM likes l WHERE l.post_id = p.id) AS like_count,
-         (SELECT COUNT(*) FROM comments c WHERE c.post_id = p.id) AS comment_count,
-         (SELECT COUNT(*) FROM bookmarks b WHERE b.post_id = p.id) AS save_count,
-         (SELECT COUNT(*) FROM reposts rp WHERE rp.post_id = p.id) AS repost_count,
-         (SELECT COALESCE(SUM(vv.plays), 0) FROM video_views vv WHERE vv.post_id = p.id) + p.guest_views AS view_count,
+         p.n_likes AS like_count, p.n_comments AS comment_count, p.n_saves AS save_count, p.n_reposts AS repost_count,
+         p.n_plays + p.guest_views AS view_count,
          EXISTS(SELECT 1 FROM likes l WHERE l.post_id = p.id AND l.user_id = v.id) AS liked,
          EXISTS(SELECT 1 FROM bookmarks b WHERE b.post_id = p.id AND b.user_id = v.id) AS saved,
          EXISTS(SELECT 1 FROM reposts rp WHERE rp.post_id = p.id AND rp.user_id = v.id) AS reposted,
@@ -193,7 +190,7 @@ function serializePost(ctx, row, viewer) {
   const kind = postKind(row);
   const video = row.video_id
     ? {
-        url: V.videoUrl(row.video_id, V.TYPES[row.v_mime] || 'mp4'),
+        url: V.videoUrl(row.video_id, V.TYPES[row.v_mime] || 'mp4', row.v_storage),
         poster: row.image || null,
         width: row.v_width || null,
         height: row.v_height || null,
@@ -211,7 +208,7 @@ function serializePost(ctx, row, viewer) {
         author: { username: row.s_username, displayName: row.s_display_name, avatar: row.s_avatar || null },
         // L'aperçu et le fichier du son viennent de la vidéo d'origine : réservés à qui peut la reprendre
         cover: (row.s_open && row.s_cover) || row.s_avatar || null,
-        url: row.s_open && row.s_video_id && row.s_mime ? V.videoUrl(row.s_video_id, V.TYPES[row.s_mime] || 'mp4') : null,
+        url: row.s_open && row.s_video_id && row.s_mime ? V.videoUrl(row.s_video_id, V.TYPES[row.s_mime] || 'mp4', row.s_storage) : null,
         duration: row.s_duration || null,
       }
     : null;
@@ -257,6 +254,8 @@ function serializePost(ctx, row, viewer) {
     pinnedCommentId: row.pinned_comment_id || null,
     canDelete: mine || Boolean(viewer?.is_admin),
     flagged: flaggedLabels(row.flagged),
+    // Masquée en attendant l'administration : seuls son auteur et l'administration la voient
+    held: Boolean(row.held),
   };
 }
 
@@ -388,6 +387,7 @@ async function onlineSet(ctx, ids) {
 }
 async function touchPresence(ctx, userId, typingTo = null, typingGroup = null) {
   if (!polling(ctx) || !userId) return;
+  ctx.hub.seen?.(userId); // Ably : évènements envoyés à ce compte dès maintenant
   const now = Date.now();
   if (typingTo || typingGroup) {
     await ctx.db.run(

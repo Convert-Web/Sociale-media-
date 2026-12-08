@@ -7,6 +7,10 @@ const Stripe = require('stripe');
 
 const { openDatabase } = require('./db');
 const { Hub } = require('./realtime');
+const { createAbly, AblyHub, ablyMiddleware, ABLY_HOST } = require('./ably');
+const { createR2 } = require('./r2');
+const { createRealtime } = require('./cfrealtime');
+const { HttpError } = require('./http');
 const { createMailer } = require('./mailer');
 const { createSmsSender } = require('./phone');
 const { loadUser, csrfGuard } = require('./auth');
@@ -31,7 +35,9 @@ function securityHeaders(config) {
     "style-src 'self' 'unsafe-inline'",
     "font-src 'self'",
     "script-src 'self'",
-    "connect-src 'self'",
+    // Ably : évènements instantanés sur Vercel (voir src/ably.js) ; R2 : vidéos envoyées et lues
+    // directement (voir src/r2.js). Même règle que vercel.json.
+    `connect-src 'self' ${ABLY_HOST} https://*.r2.cloudflarestorage.com`,
     "object-src 'none'",
     "base-uri 'self'",
     "form-action 'self'",
@@ -56,10 +62,19 @@ function securityHeaders(config) {
 }
 
 async function createApp(config, overrides = {}) {
+  // Ably (temps réel sur Vercel) : null sans clé ou avec un serveur classique ; R2 et Cloudflare
+  // Realtime (LIVE) : null sans réglages
+  const ably = 'ably' in overrides ? overrides.ably : createAbly(config, { fetch: overrides.ablyFetch });
+  const r2 = 'r2' in overrides ? overrides.r2 : createR2(config, { fetch: overrides.r2Fetch });
+  const cfRealtime = 'cfRealtime' in overrides ? overrides.cfRealtime : createRealtime(config, { fetch: overrides.cfFetch });
+  const hub = overrides.hub || new Hub();
   const ctx = {
     config,
     db: overrides.db || (await openDatabase(config.database)),
-    hub: overrides.hub || new Hub(),
+    hub: ably ? new AblyHub(hub, ably) : hub,
+    ably,
+    r2, // Cloudflare R2 : null sans réglages (vidéos dans la base)
+    cfRealtime, // Cloudflare Realtime : null sans réglages (image directe du créateur à chaque spectateur)
     mailer: overrides.mailer || createMailer(config),
     stripe: 'stripe' in overrides ? overrides.stripe : config.stripe.secretKey ? new Stripe(config.stripe.secretKey) : null,
     pushSender: overrides.pushSender,
@@ -89,6 +104,8 @@ async function createApp(config, overrides = {}) {
     next();
   });
   app.use('/api', csrfGuard, loadUser(ctx));
+  // Ably : présence relue et évènements publiés avant la fin de chaque réponse
+  if (ably) app.use('/api', ablyMiddleware(ctx));
 
   if (config.rateLimit) {
     const tooMany = { error: 'Trop de tentatives. Patiente quelques minutes.' };
@@ -146,16 +163,20 @@ async function createApp(config, overrides = {}) {
   const { sharedPage, previewHandler } = require('./share');
   app.get('/apercu/:kind/:file', previewHandler(ctx));
 
-  // Photos et vidéos envoyées (stockées dans la base)
-  app.use('/media/v', videoHandler(ctx));
+  // Photos et vidéos envoyées (stockées dans la base ; vidéos rangées dans R2 sous /media/r)
+  const videos = videoHandler(ctx);
+  app.use('/media/v', videos);
+  app.use('/media/r', videos);
   // Vidéos des messages privés : le compte connecté est lu ici aussi (accès réservé)
   app.use('/media/dm', loadUser(ctx), dmVideoHandler(ctx));
   app.use('/media', mediaHandler(ctx));
+  // Bibliothèques tierces : chaque version a son propre dossier, gardée un an par le navigateur
+  app.use('/vendor', express.static(path.join(PUBLIC_DIR, 'vendor'), { maxAge: '365d', immutable: true, index: false, fallthrough: false }));
   app.use(express.static(PUBLIC_DIR, { maxAge: config.isProd ? '1h' : 0, index: false }));
 
   // Application monopage : toute route « propre » renvoie index.html.
   // Attention : les noms d'utilisateur peuvent contenir un point (/@alex.martin).
-  const STATIC_PREFIX = /^\/(api|media|fonts|js|css|img|demo)\//;
+  const STATIC_PREFIX = /^\/(api|media|fonts|js|css|img|demo|vendor)\//;
   const ASSET_EXT = /\.(js|mjs|css|map|png|jpe?g|gif|webp|svg|ico|woff2?|ttf|json|txt|xml|webmanifest)$/i;
   app.use(async (req, res, next) => {
     if (req.method !== 'GET' && req.method !== 'HEAD') return next();
@@ -190,10 +211,13 @@ async function createApp(config, overrides = {}) {
   // eslint-disable-next-line no-unused-vars
   app.use((err, req, res, _next) => {
     const status = err.status || err.statusCode || 500;
-    if (status >= 500) console.error(err);
+    // Refus prévu (service momentanément indisponible…) : son message est gardé, une ligne au journal
+    const meant = err instanceof HttpError;
+    if (status >= 500 && !meant) console.error(err);
+    else if (status >= 500) console.warn(`${req.method} ${req.path} : ${status}${err.code ? ` ${err.code}` : ''} (${err.message})`);
     if (res.headersSent) return res.end();
     let message = err.message;
-    if (status >= 500) message = 'Une erreur est survenue. Réessaie dans un instant.';
+    if (status >= 500 && !meant) message = 'Une erreur est survenue. Réessaie dans un instant.';
     else if (err.type) message = 'Requête invalide.';
     if (req.path.startsWith('/api')) return res.status(status).json({ error: message, code: err.code });
     res.status(status).type('text/plain').send(message);

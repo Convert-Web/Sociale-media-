@@ -4,7 +4,7 @@
 // Les groupes (js/views/groups.js) s'affichent dans la même liste et réutilisent les bulles.
 import { api, enc, forget, preload } from '../api.js';
 import { keptThread } from '../prefetch.js';
-import { store, isPolling, fastPoll } from '../store.js';
+import { store, isPolling, fastPoll, pushing } from '../store.js';
 import { navigate } from '../router.js';
 import { h, icon, avatar, spinner, emptyState, clock, dayLabel, richText, autosize, toast, modal, debounce, verifiedMark, short, confirmDialog, lightbox, shrinkImage, copyWithToast } from '../dom.js';
 import { translateLink, myLang } from '../components/translate.js';
@@ -799,7 +799,7 @@ export async function messagesView(ctx) {
     typing.hidden = false;
     if (atBottom) toBottom();
     clearTimeout(typing._t);
-    typing._t = setTimeout(() => (typing.hidden = true), isPolling() ? 6500 : 4000);
+    typing._t = setTimeout(() => (typing.hidden = true), isPolling() && !pushing() ? 6500 : 4000);
   };
   // Flamme en danger, boostée, ou à booster en vidéo : un mot sous l'en-tête ; félicitations à l'ouverture
   paintHint();
@@ -817,7 +817,7 @@ export async function messagesView(ctx) {
     const d = await api.get(`/api/conversations/${enc(username)}?after=${lastId}&since=${syncAt}${opening ? '&open=1' : ''}`).catch(() => null);
     if (!d) {
       // Ouverture pas encore signalée (réseau) : nouvel essai sans attendre le prochain message
-      if (opening && !isPolling() && root.isConnected) setTimeout(() => !opened && root.isConnected && fetchNew(), 4000);
+      if (opening && (!isPolling() || pushing()) && root.isConnected) setTimeout(() => !opened && root.isConnected && fetchNew(), 4000);
       return;
     }
     if (opening) {
@@ -869,13 +869,29 @@ export async function messagesView(ctx) {
     }),
     store.on('rt:gmessage', reloadList),
     store.on('rt:gchange', reloadList),
+    // Évènements instantanés (Ably) qui reprennent : la discussion est relue aussitôt
+    store.on('rt:push', (up) => {
+      if (up) fetchNew();
+      loop();
+    }),
   ];
+  // Sur Vercel, relecture toutes les 3 secondes ; toutes les 20 s quand Ably envoie les évènements
   let poll = 0;
-  if (isPolling()) poll = setInterval(() => !document.hidden && fetchNew(), 3000);
+  let left = false;
+  const loop = () => {
+    clearTimeout(poll);
+    if (left || !isPolling()) return;
+    poll = setTimeout(async () => {
+      if (!document.hidden) await fetchNew().catch(() => {});
+      loop();
+    }, pushing() ? 20000 : 3000);
+  };
+  loop();
   if (!opened) fetchNew();
   ctx.onCleanup(() => {
+    left = true;
     offs.forEach((fn) => fn());
-    clearInterval(poll);
+    clearTimeout(poll);
   });
   setTimeout(() => input.focus(), 100);
   return root;

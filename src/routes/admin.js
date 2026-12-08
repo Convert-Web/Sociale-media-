@@ -8,11 +8,41 @@ const { deleteUser } = require('../accounts');
 const { FIELDS, getLegal, saveLegal, missing } = require('../legal');
 const analytics = require('../analytics');
 const V = require('../videos');
+const { R2Error } = require('../r2');
+const { liveUsage } = require('../cfrealtime');
 
 module.exports = function adminRoutes(ctx) {
   const r = express.Router();
   const { db, config } = ctx;
   r.use('/admin', requireAdmin);
+
+  // Cloudflare R2 (null sans réglages) : état, place prise, opérations du mois, vidéos encore dans la base
+  async function r2Status() {
+    if (!ctx.r2) return null;
+    const [usedBytes, ops, inR2, inDb] = await Promise.all([
+      V.r2Used(ctx),
+      V.r2Ops(ctx),
+      db.get("SELECT COUNT(*) AS n FROM videos WHERE storage = 'r2' AND complete = 1"),
+      db.get(`SELECT COUNT(*) AS n, COALESCE(SUM(size), 0) AS bytes FROM videos WHERE ${V.IN_DB} AND complete = 1`),
+    ]);
+    return {
+      ...ctx.r2.status(),
+      usedBytes,
+      maxBytes: ctx.r2.maxBytes,
+      videos: inR2.n,
+      writes: ops.a,
+      reads: ops.b,
+      maxWrites: ctx.r2.maxOpsA,
+      inDatabase: { videos: inDb.n, bytes: inDb.bytes },
+    };
+  }
+
+  // Cloudflare Realtime (null sans réglages) : relais et diffusion, consommation estimée du mois
+  async function realtimeStatus() {
+    if (!ctx.cfRealtime) return null;
+    const usage = await liveUsage(ctx);
+    return { ...ctx.cfRealtime.status(), usedBytes: usage.usedBytes, hours: Math.round(usage.hours * 10) / 10, maxBytes: ctx.cfRealtime.maxBytes };
+  }
 
   r.get('/admin/overview', async (_req, res) => {
     const now = Date.now();
@@ -45,11 +75,26 @@ module.exports = function adminRoutes(ctx) {
     res.json({
       totals,
       signups,
-      storage: { usedBytes: await V.storageUsed(ctx), maxBytes: config.videoStorageBytes },
+      storage: { usedBytes: await V.storageUsed(ctx), maxBytes: config.videoStorageBytes, r2: await r2Status() },
+      live: { realtime: await realtimeStatus(), maxViewers: config.liveMaxViewers, maxViewersSfu: config.liveMaxViewersSfu },
+      // Messages instantanés : Ably (null sans clé : relecture régulière par les téléphones)
+      ably: ctx.ably ? ctx.ably.status() : null,
       payments: { stripe: Boolean(ctx.stripe), demo: config.demoPayments, webhook: Boolean(config.stripe.webhookSecret) },
       mail: { provider: ctx.mailer.provider || null },
       legalMissing: missing(await getLegal(ctx)),
     });
+  });
+
+  // Vidéos de la base déplacées vers R2, quelques secondes à la fois : l'écran rappelle jusqu'à la fin
+  r.post('/admin/videos/move-to-r2', async (_req, res) => {
+    if (!ctx.r2) fail(400, 'Cloudflare R2 n’est pas réglé.');
+    if (!ctx.r2.ready()) fail(503, 'Cloudflare R2 ne répond pas pour le moment. Réessaie dans quelques minutes.');
+    try {
+      res.json(await V.moveToR2(ctx));
+    } catch (err) {
+      if (!(err instanceof R2Error)) throw err;
+      fail(503, 'Cloudflare R2 ne répond pas pour le moment. Réessaie dans quelques minutes.');
+    }
   });
 
   // Comptes : recherche, badge vérifié, suspension, administration

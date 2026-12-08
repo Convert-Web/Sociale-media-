@@ -1,5 +1,7 @@
-// État global + bus d'événements + connexion temps réel (SSE, ou rafraîchissement régulier sur Vercel).
+// État global + bus d'événements + connexion temps réel (SSE, ou rafraîchissement régulier sur Vercel,
+// complété par les évènements instantanés d'Ably quand le serveur en a la clé).
 import { api, fromResponse } from './api.js';
+import { openStream } from './ably.js';
 
 const listeners = new Map();
 const SESSION = 'vibz:session';
@@ -83,10 +85,31 @@ export const store = {
 let source = null;
 let retryTimer = null;
 let pollTimer = null;
+let stream = null; // connexion Ably (rafraîchissement régulier complété par des évènements instantanés)
+let pushUp = false;
+
+// Évènements temps réel : gmessage (nouveau message de groupe), gmsgupdate (réaction, retrait),
+// gread (lu par un membre), gtyping (« écrit… »), gchange (membres, nom, icône ; ajouté ou retiré)
+const EVENTS = ['counters', 'notification', 'message', 'msgupdate', 'read', 'typing', 'comment', 'gmessage', 'gmsgupdate', 'gread', 'gtyping', 'gchange'];
+function relay(name, data) {
+  if (name === 'counters' && data) store.setCounters(data);
+  store.emit(`rt:${name}`, data);
+}
 
 // Mode « rafraîchissement régulier » (hébergeurs serverless) : compteurs relus régulièrement et
 // signal « rt:tick » pour que les pages ouvertes se mettent à jour.
 export const isPolling = () => store.config?.realtime === 'poll';
+// Évènements instantanés reçus (Ably) : les pages relisent beaucoup moins souvent
+export const pushing = () => pushUp;
+
+function setPushing(up) {
+  if (pushUp === up) return;
+  pushUp = up;
+  store.emit('rt:push', up);
+  if (pollTimer) schedule();
+  // Connexion (re)ouverte : ce qui est arrivé juste avant est relu tout de suite
+  if (up) poll();
+}
 
 async function poll() {
   if (document.hidden || !store.user) return;
@@ -94,8 +117,10 @@ async function poll() {
   try {
     const first = store.seen.n === null;
     const mark = (k) => (first ? '' : store.seen[k] ?? '');
-    const { fresh, ...c } = await api.get(`/api/counters?n=${mark('n')}&m=${mark('m')}&g=${mark('g')}`);
+    const { fresh, push, ...c } = await api.get(`/api/counters?n=${mark('n')}&m=${mark('m')}&g=${mark('g')}`);
     store.setCounters(c);
+    // Ably refuse les envois du serveur : connexion fermée, nouvel essai dans 10 minutes
+    if (push === false) stream?.pause(10 * 60e3);
     if (fresh) {
       const top = (k) => Math.max(store.seen[k] || 0, fresh.top[k] || 0);
       store.seen = { n: top('n'), m: top('m'), g: top('g') };
@@ -136,7 +161,8 @@ export function pollNow() {
   if (isPolling() && store.user) poll();
 }
 
-// Rythme adaptatif : toutes les 15 s quand on utilise l'application, toutes les 60 s au repos
+// Rythme adaptatif : toutes les 15 s quand on utilise l'application, toutes les 60 s au repos ;
+// avec Ably, toutes les 45 s (présence tenue à jour, filet de sécurité), le reste arrive tout seul
 let lastActive = Date.now();
 for (const ev of ['pointerdown', 'keydown', 'scroll']) addEventListener(ev, () => (lastActive = Date.now()), { passive: true });
 function schedule() {
@@ -145,7 +171,7 @@ function schedule() {
   pollTimer = setTimeout(async () => {
     await poll();
     if (pollTimer) schedule();
-  }, fast && !idle ? 5000 : idle ? 60000 : 15000);
+  }, pushUp ? 45000 : fast && !idle ? 5000 : idle ? 60000 : 15000);
 }
 
 export function connectRealtime() {
@@ -155,19 +181,19 @@ export function connectRealtime() {
     poll(); // repères posés tout de suite : ce qui arrive ensuite est annoncé
     schedule();
     document.addEventListener('visibilitychange', onVisible);
+    // Évènements instantanés par Ably ; refusé (pas de clé, Ably en panne) : nouvel essai dans 10 minutes
+    if (store.config?.push && !stream) {
+      stream = openStream('/api/realtime/token', {
+        onEvent: (name, data) => EVENTS.includes(name) && relay(name, data),
+        onState: setPushing,
+        onRefused: (err) => err.status !== 401 && stream?.pause(10 * 60e3),
+      });
+    }
     return;
   }
   if (source) return;
   source = new EventSource('/api/stream');
-  const relay = (name) =>
-    source.addEventListener(name, (e) => {
-      const data = JSON.parse(e.data);
-      if (name === 'counters') store.setCounters(data);
-      store.emit(`rt:${name}`, data);
-    });
-  // Groupes : gmessage (nouveau message), gmsgupdate (réaction, retrait), gread (lu par un membre),
-  // gtyping (« écrit… »), gchange (membres, nom, icône ; ajouté ou retiré du groupe)
-  ['counters', 'notification', 'message', 'msgupdate', 'read', 'typing', 'comment', 'gmessage', 'gmsgupdate', 'gread', 'gtyping', 'gchange'].forEach(relay);
+  for (const name of EVENTS) source.addEventListener(name, (e) => relay(name, JSON.parse(e.data)));
   source.onerror = () => {
     if (source?.readyState === EventSource.CLOSED) {
       source = null;
@@ -180,6 +206,8 @@ export function connectRealtime() {
 export function disconnectRealtime() {
   clearTimeout(pollTimer);
   pollTimer = null;
+  stream?.close();
+  stream = null;
   store.seen = { n: null, m: null, g: null };
   document.removeEventListener('visibilitychange', onVisible);
   clearTimeout(retryTimer);

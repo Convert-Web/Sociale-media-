@@ -1,5 +1,7 @@
 'use strict';
-// Algorithme « Pour toi » : chaque vidéo reçoit une note qui mêle
+// Algorithme « Pour toi » : les candidats viennent de plusieurs réserves (récentes, qui marchent
+// cette semaine, les plus aimées, celles de ses créateurs, hashtags et abonnements), puis chacun
+// reçoit une note qui mêle
 //   - sa qualité (J'aime, commentaires, partages, favoris, republications, rapportés à ses spectateurs),
 //   - le temps qu'on reste dessus (part moyenne de la vidéo regardée),
 //   - sa fraîcheur,
@@ -118,36 +120,101 @@ function score(row, interests, now, rand) {
   return s;
 }
 
-// Une page de « Pour toi » : exclude = publications déjà montrées pendant cette visite
+// Publication qui montre quelque chose (vidéo, photos ou fond de couleur)
+const HAS_MEDIA = '(p.video_id IS NOT NULL OR p.image IS NOT NULL OR p.bg IS NOT NULL)';
+const FRESH = 250; // les plus récentes, relues à chaque page
+const SHARED_TTL = 5 * 60e3; // réserves communes gardées 5 min par instance
+
+// Réserves communes à tout le monde, gardées quelques minutes : ce qui marche cette semaine et les
+// vidéos les plus aimées de toujours (une bonne vidéo plus ancienne peut ainsi revenir). Seuls des
+// numéros de publications : ce que chacun a le droit de voir est vérifié ensuite, pour chacun.
+async function sharedPools(ctx, now) {
+  const cached = ctx.feedPools;
+  if (cached && now - cached.at < SHARED_TTL) return cached;
+  const [week, best] = await Promise.all([
+    ctx.db.all(
+      `SELECT p.id FROM posts p WHERE p.created_at >= ? AND ${HAS_MEDIA} AND p.privacy = 'public'
+       ORDER BY (p.n_likes + 2 * p.n_comments + 3 * p.share_count + 2 * p.n_saves + 2 * p.n_reposts + 1.0) / (MAX(p.n_views, p.guest_views / 2) + 8) DESC
+       LIMIT 120`,
+      now - 7 * 86400e3,
+    ),
+    ctx.db.all(`SELECT p.id FROM posts p WHERE p.n_likes > 0 AND ${HAS_MEDIA} AND p.privacy = 'public' ORDER BY p.n_likes DESC LIMIT 200`),
+  ]);
+  ctx.feedPools = { at: now, week: week.map((r) => r.id), best: best.map((r) => r.id) };
+  return ctx.feedPools;
+}
+
+// Réserves propres à la personne : derniers posts de ses créateurs et hashtags préférés, et ce que
+// ses abonnements ont publié ces deux dernières semaines (quelques lignes par source, pas plus)
+async function personalPool(ctx, viewer, interests, now) {
+  if (!viewer?.id || !interests) return [];
+  const top = (map, n) => [...map.entries()].filter(([, s]) => s > 0.5).sort((a, b) => b[1] - a[1]).slice(0, n).map(([k]) => k);
+  const parts = [];
+  const args = [];
+  for (const author of top(interests.author, 6).map(Number).filter((n) => n > 0 && n !== viewer.id)) {
+    parts.push(`SELECT id FROM (SELECT p.id FROM posts p WHERE p.user_id = ? AND ${HAS_MEDIA} ORDER BY p.id DESC LIMIT 6)`);
+    args.push(author);
+  }
+  for (const tag of top(interests.tag, 6)) {
+    parts.push('SELECT id FROM (SELECT t.post_id AS id FROM post_tags t WHERE t.tag = ? ORDER BY t.post_id DESC LIMIT 6)');
+    args.push(tag);
+  }
+  parts.push(
+    `SELECT id FROM (SELECT p.id FROM follows f JOIN posts p ON p.user_id = f.followee_id
+     WHERE f.follower_id = ? AND p.created_at >= ? AND ${HAS_MEDIA} ORDER BY p.id DESC LIMIT 40)`,
+  );
+  args.push(viewer.id, now - 14 * 86400e3);
+  const rows = await ctx.db.all(parts.join(' UNION '), ...args);
+  return rows.map((r) => r.id);
+}
+
+// Quelques éléments tirés au hasard d'une liste
+function sample(list, n, rand) {
+  if (list.length <= n) return list;
+  const copy = list.slice();
+  for (let i = copy.length - 1; i > 0; i--) {
+    const j = Math.floor(rand() * (i + 1));
+    [copy[i], copy[j]] = [copy[j], copy[i]];
+  }
+  return copy.slice(0, n);
+}
+
+// Une page de « Pour toi » : exclude = publications déjà montrées pendant cette visite.
+// Les candidats viennent de plusieurs réserves (les plus récentes, celles qui marchent cette
+// semaine, les plus aimées de toujours, celles de ses créateurs, hashtags et abonnements), puis
+// chacun reçoit sa note. Les compteurs sont lus sur la publication : rien n'est recompté.
 async function forYou(ctx, viewer, { exclude = [], limit = 8, rand = Math.random } = {}) {
   const vid = viewer?.id || 0;
   const ex = exclude.slice(-300);
+  const exSet = new Set(ex);
   const exSql = ex.length ? `AND p.id NOT IN (${ex.map(() => '?').join(',')})` : '';
-  // Sujet du jour en cours : ses réponses ne se voient qu'une fois qu'on a soi-même répondu
   const now = Date.now();
-  const open = await ctx.db.get('SELECT id FROM subjects WHERE opens_at <= ? AND closes_at > ? ORDER BY id DESC LIMIT 1', now, now);
-  const rows = await ctx.db.all(
-    `SELECT p.id, p.user_id, p.sound_id, p.category, p.created_at, p.share_count, p.guest_views,
-       (SELECT COUNT(*) FROM likes l WHERE l.post_id = p.id) AS likes,
-       (SELECT COUNT(*) FROM comments c WHERE c.post_id = p.id) AS comments,
-       (SELECT COUNT(*) FROM bookmarks b WHERE b.post_id = p.id) AS saves,
-       (SELECT COUNT(*) FROM reposts r WHERE r.post_id = p.id) AS reposts,
-       (SELECT COUNT(*) FROM video_views vv WHERE vv.post_id = p.id) AS viewers,
-       (SELECT COUNT(*) FROM video_views vv WHERE vv.post_id = p.id AND vv.watch_ms > 0) AS watched,
-       (SELECT COALESCE(AVG(vv.ratio), 0) FROM video_views vv WHERE vv.post_id = p.id AND vv.watch_ms > 0) AS completion,
-       (SELECT GROUP_CONCAT(t.tag, ' ') FROM post_tags t WHERE t.post_id = p.id) AS tags,
-       EXISTS(SELECT 1 FROM video_views vv WHERE vv.post_id = p.id AND vv.user_id = v.id) AS seen,
-       EXISTS(SELECT 1 FROM follows f WHERE f.follower_id = v.id AND f.followee_id = p.user_id) AS follows
-     FROM ${VIEWER} CROSS JOIN posts p JOIN users u ON u.id = p.user_id
-     WHERE (p.video_id IS NOT NULL OR p.image IS NOT NULL OR p.bg IS NOT NULL) AND p.user_id != v.id AND ${VISIBLE}
-       AND NOT EXISTS (SELECT 1 FROM not_interested ni WHERE ni.user_id = v.id AND (ni.post_id = p.id OR (ni.post_id = 0 AND ni.author_id = p.user_id)))
-       AND (p.subject_id IS NULL OR p.subject_id != ? OR EXISTS (SELECT 1 FROM posts mine WHERE mine.subject_id = p.subject_id AND mine.user_id = v.id))
-       ${exSql}
-     ORDER BY p.id DESC LIMIT 500`,
-    vid, open?.id || 0, ...ex,
-  );
   // Fil non personnalisé (réglage) : seulement popularité, fraîcheur et découverte
   const interests = viewer && viewer.personalized === 0 ? null : await loadInterests(ctx.db, vid);
+  const [fresh, shared, personal, open] = await Promise.all([
+    ctx.db.all(`SELECT p.id FROM posts p WHERE ${HAS_MEDIA} ${exSql} ORDER BY p.id DESC LIMIT ${FRESH}`, ...ex),
+    sharedPools(ctx, now),
+    personalPool(ctx, viewer, interests, now),
+    // Sujet du jour en cours : ses réponses ne se voient qu'une fois qu'on a soi-même répondu
+    ctx.db.get('SELECT id FROM subjects WHERE opens_at <= ? AND closes_at > ? ORDER BY id DESC LIMIT 1', now, now),
+  ]);
+  const ids = [...new Set([...fresh.map((r) => r.id), ...shared.week, ...sample(shared.best, 60, rand), ...personal])].filter((id) => !exSet.has(id));
+  const rows = ids.length
+    ? await ctx.db.all(
+      `SELECT p.id, p.user_id, p.sound_id, p.category, p.created_at, p.share_count, p.guest_views,
+         p.n_likes AS likes, p.n_comments AS comments, p.n_saves AS saves, p.n_reposts AS reposts,
+         p.n_views AS viewers, p.n_watched AS watched,
+         CASE WHEN p.n_watched > 0 THEN p.ratio_sum / p.n_watched ELSE 0 END AS completion,
+         (SELECT GROUP_CONCAT(t.tag, ' ') FROM post_tags t WHERE t.post_id = p.id) AS tags,
+         EXISTS(SELECT 1 FROM video_views vv WHERE vv.post_id = p.id AND vv.user_id = v.id) AS seen,
+         EXISTS(SELECT 1 FROM follows f WHERE f.follower_id = v.id AND f.followee_id = p.user_id) AS follows
+       FROM ${VIEWER} CROSS JOIN posts p JOIN users u ON u.id = p.user_id
+       WHERE p.id IN (${ids.map(() => '?').join(',')}) AND ${HAS_MEDIA} AND p.user_id != v.id AND ${VISIBLE}
+         AND NOT EXISTS (SELECT 1 FROM not_interested ni WHERE ni.user_id = v.id AND (ni.post_id = p.id OR (ni.post_id = 0 AND ni.author_id = p.user_id)))
+         AND (p.subject_id IS NULL OR p.subject_id != ? OR EXISTS (SELECT 1 FROM posts mine WHERE mine.subject_id = p.subject_id AND mine.user_id = v.id))`,
+      vid, ...ids, open?.id || 0,
+    )
+    : [];
   const scored = rows.map((r) => ({ r, s: score(r, interests, now, rand) })).sort((a, b) => b.s - a.s);
   // Variété : un même créateur et un même son une fois par page (sauf s'il ne reste que lui)
   const picked = [];
@@ -164,7 +231,8 @@ async function forYou(ctx, viewer, { exclude = [], limit = 8, rand = Math.random
     }
   }
   const posts = await getPosts(ctx, picked.map((x) => x.r.id), viewer);
-  return { posts, hasMore: rows.length > picked.length };
+  // D'autres pages : des candidats pas encore montrés, ou des publications plus anciennes
+  return { posts, hasMore: scored.length > picked.length || fresh.length === FRESH };
 }
 
 // « Abonnements » : publications et republications des comptes suivis, de la plus récente à la plus ancienne

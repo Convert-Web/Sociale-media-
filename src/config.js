@@ -96,6 +96,14 @@ const config = {
     // Indicatifs vers lesquels un SMS peut partir (France, outre-mer, Belgique, Suisse, Luxembourg, Monaco)
     countries: (env.SMS_COUNTRIES || '33,262,590,594,596,32,41,352,377').split(',').map((c) => c.replace(/\D/g, '')).filter(Boolean),
   },
+  // Code de confirmation envoyé par courriel à l'inscription (gratuit avec Brevo ou un serveur SMTP).
+  // Désactivé par défaut : à activer (EMAIL_VERIFICATION=1) une fois le courriel d'essai reçu.
+  // Plafond de codes par jour : l'offre gratuite de Brevo envoie 300 courriels par jour en tout.
+  emailVerification: bool(env.EMAIL_VERIFICATION, false),
+  emailCodeDailyLimit: Math.max(1, whole(env.EMAIL_CODE_DAILY_LIMIT, 120)),
+  // Publication masquée (en attendant la décision de l'administration) dès que ce nombre de
+  // personnes différentes l'a signalée ; 0 : jamais masquée automatiquement
+  reportsToHide: whole(env.REPORTS_TO_HIDE, 3),
   // Pièces offertes à la personne qui invite quand son ami crée un compte (0 : pas de récompense),
   // avec un plafond par 24 h et au total contre les faux comptes
   invite: {
@@ -109,9 +117,37 @@ const config = {
   // « sse » : connexion permanente ; « poll » : rafraîchissement régulier
   // (obligatoire sur les hébergeurs « serverless » comme Vercel).
   realtime: env.REALTIME === 'sse' || env.REALTIME === 'poll' ? env.REALTIME : env.VERCEL ? 'poll' : 'sse',
-  // LIVE : serveurs ICE et nombre de spectateurs par LIVE (chaque spectateur reçoit l'image directement)
+  // Sans connexion permanente (Vercel) : évènements instantanés par Ably (offre gratuite) si une clé
+  // d'API est réglée (ABLY_API_KEY) ; sans clé, relecture régulière
+  ably: { key: (env.ABLY_API_KEY || '').trim() },
+  // Cloudflare R2 : vidéos envoyées et lues directement depuis R2 (10 Go gratuits). Sans ces
+  // réglages, elles restent dans la base. Plafond par défaut 9,5 Go et 900 000 opérations
+  // d'écriture par mois (gratuit : 10 Go et 1 million) : au-delà, les vidéos repartent dans la base.
+  r2: {
+    accountId: (env.R2_ACCOUNT_ID || '').trim(),
+    accessKeyId: (env.R2_ACCESS_KEY_ID || '').trim(),
+    secretAccessKey: (env.R2_SECRET_ACCESS_KEY || '').trim(),
+    bucket: (env.R2_BUCKET || '').trim(),
+    endpoint: (env.R2_ENDPOINT || '').trim().replace(/\/$/, ''),
+    maxBytes: Math.round(Math.max(0.1, Number(env.R2_MAX_GB) || 9.5) * 1e9),
+    maxOpsA: Math.max(1000, Number(env.R2_MAX_WRITES) || 900000),
+  },
+  // Cloudflare Realtime (LIVE) : relais TURN (CF_TURN_KEY_ID, CF_TURN_KEY_API_TOKEN) et diffusion
+  // SFU (CF_SFU_APP_ID, CF_SFU_APP_SECRET), 1 000 Go gratuits par mois à eux deux. Plafond par
+  // défaut 900 Go estimés : au-delà, les nouveaux spectateurs reçoivent l'image du créateur.
+  cfRealtime: {
+    turnKeyId: (env.CF_TURN_KEY_ID || '').trim(),
+    turnToken: (env.CF_TURN_KEY_API_TOKEN || '').trim(),
+    appId: (env.CF_SFU_APP_ID || '').trim(),
+    appSecret: (env.CF_SFU_APP_SECRET || '').trim(),
+    maxBytes: Math.round(Math.max(1, Number(env.CF_REALTIME_MAX_GB) || 900) * 1e9),
+  },
+  // LIVE : serveurs ICE et nombre de spectateurs par LIVE. Sans diffusion Cloudflare, chaque
+  // spectateur reçoit l'image directement du téléphone du créateur (25 par défaut) ; avec, le
+  // créateur l'envoie une seule fois (300 par défaut).
   ice: iceServers(),
   liveMaxViewers: Math.max(1, Number(env.LIVE_MAX_VIEWERS) || 25),
+  liveMaxViewersSfu: Math.max(1, Number(env.LIVE_MAX_VIEWERS_SFU) || 300),
   // Contenu de démonstration ajouté automatiquement au premier démarrage (développement uniquement)
   seedDemo: bool(env.SEED_DEMO, false),
 };

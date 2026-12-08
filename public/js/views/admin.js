@@ -2,7 +2,7 @@
 // légales, contenu de démonstration, erreurs.
 import { api, enc } from '../api.js';
 import { navigate } from '../router.js';
-import { h, icon, avatar, short, num, money, timeAgo, toast, confirmDialog, emptyState, spinner, debounce, count, verifiedMark } from '../dom.js';
+import { h, icon, avatar, short, num, money, timeAgo, toast, confirmDialog, emptyState, spinner, debounce, count, verifiedMark, plural } from '../dom.js';
 import { revealActive } from './explore.js';
 import { store } from '../store.js';
 import { fieldError } from '../forms.js';
@@ -35,10 +35,56 @@ function bars(label, items) {
   }));
 }
 
+// Volumes en Go (une décimale sous 10 Go) et part d'un plafond
+const gb = (b) => `${(b / 1e9).toLocaleString('fr-FR', { maximumFractionDigits: b < 10e9 ? 1 : 0 })} Go`;
+const pct = (used, max) => `${Math.round((used / Math.max(1, max)) * 100)} %`;
+// État d'un service : en marche (avec l'erreur de la dernière heure s'il y en a eu une) ou en pause
+function health(s, on, { error = s.lastError, at = s.lastErrorAt } = {}) {
+  if (!s.ready) return `en pause${error ? ` (${error})` : ''}`;
+  return `${on}${error && at > Date.now() - 3600e3 ? ` · erreur ${timeAgo(at)} : ${error}` : ''}`;
+}
+// Vidéos encore dans la base : déplacées vers R2 par étapes de quelques secondes, jusqu'à la dernière
+function moveToR2Button(count) {
+  const label = (n) => (n > 1 ? `Déplacer les ${num(n)} vidéos de la base` : 'Déplacer la vidéo de la base');
+  const btn = h('button', { type: 'button', class: 'btn btn-ghost btn-sm' }, label(count));
+  btn.onclick = async () => {
+    btn.disabled = true;
+    let moved = 0;
+    let r = null;
+    try {
+      for (let i = 0; i < 400; i++) {
+        r = await api.post('/api/admin/videos/move-to-r2');
+        moved += r.moved;
+        if (!r.left || r.full) break;
+        btn.textContent = `Déplacement… ${plural(r.left, 'restante', 'restantes')}`;
+      }
+      if (r.full) toast(`R2 est plein : ${plural(r.left, 'vidéo reste', 'vidéos restent')} dans la base`, 'error');
+      else toast(`${plural(moved, 'vidéo déplacée', 'vidéos déplacées')} vers R2`);
+    } catch (err) {
+      toast(err.message, 'error');
+    }
+    btn.disabled = false;
+    if (r && !r.left) btn.remove();
+    else if (r) btn.textContent = label(r.left);
+  };
+  return btn;
+}
+
 async function overview() {
   const d = await api.get('/api/admin/overview');
   const t = d.totals;
   const used = Math.round((d.storage.usedBytes / Math.max(1, d.storage.maxBytes)) * 100);
+  const r2 = d.storage.r2;
+  const rt = d.live.realtime;
+  // LIVE avec Cloudflare : diffusion, relais, consommation du mois
+  const liveParts = rt
+    ? [
+        rt.sfu.on ? `diffusion ${health(rt.sfu, 'active')}` : 'sans diffusion (CF_SFU_APP_ID, CF_SFU_APP_SECRET)',
+        rt.turn.on ? `relais ${health(rt.turn, 'actif')}` : 'sans relais (CF_TURN_KEY_ID, CF_TURN_KEY_API_TOKEN)',
+        `${gb(rt.usedBytes)} sur ${gb(rt.maxBytes)} ce mois (${rt.hours.toLocaleString('fr-FR')} h de visionnage)`,
+        rt.usedBytes >= rt.maxBytes ? 'plafond atteint : image directe jusqu’au 1er du mois' : `${num(rt.sfu.on ? d.live.maxViewersSfu : d.live.maxViewers)} spectateurs au plus`,
+      ]
+    : null;
   return h(
     'div',
     null,
@@ -52,13 +98,25 @@ async function overview() {
       kpi('LIVE', String(t.livesNow), `${short(t.lives)} au total`),
       kpi('Signalements ouverts', String(t.openReports)),
       kpi('Ventes de pièces', money(t.revenue, 'eur'), `${short(t.coinsSold)} pièces · ${short(t.coinsSpent)} dépensées`),
-      kpi('Espace vidéo', `${used} %`, `${Math.round(d.storage.usedBytes / 1048576)} / ${Math.round(d.storage.maxBytes / 1048576)} Mo`),
+      kpi(r2 ? 'Vidéos dans la base' : 'Espace vidéo', `${used} %`, `${Math.round(d.storage.usedBytes / 1048576)} / ${Math.round(d.storage.maxBytes / 1048576)} Mo`),
+      r2 ? kpi('Vidéos R2', pct(r2.usedBytes, r2.maxBytes), `${gb(r2.usedBytes)} / ${gb(r2.maxBytes)}`) : null,
+      rt ? kpi('LIVE Cloudflare', pct(rt.usedBytes, rt.maxBytes), `${gb(rt.usedBytes)} / ${gb(rt.maxBytes)} ce mois`) : null,
     ),
     h('h3', { class: 'section-title' }, 'Inscriptions (14 jours)'),
     bars('Inscriptions par jour', d.signups),
     h('div', { class: 'set-card' },
       h('div', { class: 'tx' }, h('span', { class: 'tx-text' }, 'Paiements', h('small', null, d.payments.stripe ? `Stripe actif${d.payments.webhook ? ' · webhook configuré' : ' · webhook absent'}` : d.payments.demo ? 'Mode démonstration (aucun encaissement)' : 'Désactivés (STRIPE_SECRET_KEY)'))),
       h('div', { class: 'tx' }, h('span', { class: 'tx-text' }, 'Courriels', h('small', null, d.mail.provider ? `Envoi par ${d.mail.provider}` : 'Affichés dans la console (BREVO_API_KEY ou SMTP_URL)')), h('button', { type: 'button', class: 'btn btn-ghost btn-sm', onclick: async () => { try { const r = await api.post('/api/admin/email-test'); toast(`Courriel d’essai envoyé (${r.provider})`); } catch (err) { toast(err.message, 'error'); } } }, 'M’envoyer un essai')),
+      h('div', { class: r2?.inDatabase.videos ? 'tx tx-stack' : 'tx' }, h('span', { class: 'tx-text' }, 'Vidéos', h('small', null, r2
+        ? `Cloudflare R2 ${health(r2, 'actif')} · ${gb(r2.usedBytes)} sur ${gb(r2.maxBytes)} · ${plural(r2.videos, 'vidéo', 'vidéos')} · ${plural(r2.writes, 'écriture', 'écritures')} sur ${num(r2.maxWrites)} ce mois`
+        : 'Gardées dans la base de données (R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, R2_BUCKET)')),
+        r2?.inDatabase.videos ? moveToR2Button(r2.inDatabase.videos) : null),
+      h('div', { class: 'tx' }, h('span', { class: 'tx-text' }, 'Messages instantanés', h('small', null, d.ably
+        ? `Ably ${health(d.ably, 'actif', { error: d.ably.lastError?.message, at: d.ably.lastError?.at })}`
+        : 'Relecture toutes les quelques secondes (ABLY_API_KEY)'))),
+      h('div', { class: 'tx' }, h('span', { class: 'tx-text' }, 'LIVE', h('small', null, liveParts
+        ? `Cloudflare : ${liveParts.join(' · ')}`
+        : `Image directe du créateur, ${num(d.live.maxViewers)} spectateurs au plus (CF_SFU_APP_ID, CF_TURN_KEY_ID…)`))),
     ),
   );
 }
@@ -84,6 +142,7 @@ async function reports() {
     const box = h('div', { class: 'report', dataset: { target: `${r.type}:${t?.id ?? r.id}` } },
       h('div', { class: 'report-head' }, h('b', null, (r.reasons?.length ? r.reasons : [r.reason]).join(' · ')), h('small', null, `${who} · ${timeAgo(r.createdAt)}${r.total > 1 ? ` · ${r.total} signalements` : ''}`)),
       r.details ? h('p', { class: 'muted' }, r.details) : null,
+      t?.held ? h('p', { class: 'muted' }, r.type === 'post' ? 'Masquée en attendant ta décision : « Classer » la remet en ligne.' : 'Replié derrière un avertissement : « Classer » le retire.') : null,
       t ? h('div', { class: 'report-target' }, t.image ? h('img', { src: t.image, alt: '' }) : null, h('div', null, h('b', null, title), t.text ? h('p', null, t.text.slice(0, 300)) : null, t.link ? h('a', t.link.startsWith('/media/') ? { href: t.link, target: '_blank', rel: 'noopener' } : { href: t.link }, t.link.startsWith('/media/') ? 'Voir la vidéo' : 'Ouvrir') : null)) : h('p', { class: 'muted' }, 'Contenu déjà supprimé.'),
       h('div', { class: 'row-end' },
         h('button', { type: 'button', class: 'btn btn-ghost btn-sm', onclick: () => resolve('dismiss') }, 'Classer'),

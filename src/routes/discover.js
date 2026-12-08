@@ -46,7 +46,7 @@ function serializeSound(ctx, s) {
     title: s.title,
     author: s.username ? authorOf(s) : null,
     cover: (open && s.cover) || s.avatar || null,
-    url: open && s.video_id && s.mime ? V.videoUrl(s.video_id, V.TYPES[s.mime] || 'mp4') : null,
+    url: open && s.video_id && s.mime ? V.videoUrl(s.video_id, V.TYPES[s.mime] || 'mp4', s.v_storage) : null,
     duration: s.duration || null,
     postId: (open && s.post_id) || null,
     uses: s.uses || 0,
@@ -55,9 +55,9 @@ function serializeSound(ctx, s) {
 }
 
 const SOUND_SELECT = `
-  SELECT s.*, u.id AS user_id, u.username, u.display_name, u.avatar, u.verified_at, vd.mime,
+  SELECT s.*, u.id AS user_id, u.username, u.display_name, u.avatar, u.verified_at, vd.mime, vd.storage AS v_storage,
          (SELECT COUNT(*) FROM posts sp JOIN users su ON su.id = sp.user_id
-          WHERE sp.sound_id = s.id AND sp.privacy = 'public' AND su.private_account = 0 AND su.banned_at IS NULL AND su.is_bot = 0) AS uses,
+          WHERE sp.sound_id = s.id AND sp.privacy = 'public' AND sp.held = 0 AND su.private_account = 0 AND su.banned_at IS NULL AND su.is_bot = 0) AS uses,
          EXISTS(SELECT 1 FROM sound_favorites sf WHERE sf.sound_id = s.id AND sf.user_id = v.id) AS favorite,
          ${SOUND_OPEN} AS is_open
   FROM ${VIEWER} CROSS JOIN sounds s
@@ -78,7 +78,7 @@ module.exports = function discoverRoutes(ctx) {
         `SELECT t.tag, COUNT(*) AS posts,
                 SUM((SELECT COALESCE(SUM(vv.plays), 0) FROM video_views vv WHERE vv.post_id = t.post_id) + p.guest_views) AS views
          FROM post_tags t JOIN posts p ON p.id = t.post_id JOIN users u ON u.id = p.user_id
-         WHERE p.privacy = 'public' AND u.private_account = 0 AND ${PUBLIC_USER} AND p.created_at > ? AND (? IS NULL OR p.category = ?)
+         WHERE p.privacy = 'public' AND p.held = 0 AND u.private_account = 0 AND ${PUBLIC_USER} AND p.created_at > ? AND (? IS NULL OR p.category = ?)
          GROUP BY t.tag ORDER BY posts DESC, views DESC LIMIT ?`,
         since, category, category, limit,
       );
@@ -156,7 +156,7 @@ module.exports = function discoverRoutes(ctx) {
       const rows = tag
         ? await db.all(
             `SELECT t.tag, COUNT(*) AS posts FROM post_tags t JOIN posts p ON p.id = t.post_id JOIN users u ON u.id = p.user_id
-             WHERE t.tag GLOB ? AND p.privacy = 'public' AND u.private_account = 0 AND ${PUBLIC_USER}
+             WHERE t.tag GLOB ? AND p.privacy = 'public' AND p.held = 0 AND u.private_account = 0 AND ${PUBLIC_USER}
              GROUP BY t.tag ORDER BY (t.tag = ?) DESC, posts DESC LIMIT ? OFFSET ?`,
             gp(tag), tag, limit, offset,
           )
@@ -197,7 +197,7 @@ module.exports = function discoverRoutes(ctx) {
     const tags = tag
       ? await db.all(
           `SELECT t.tag, COUNT(*) AS posts FROM post_tags t JOIN posts p ON p.id = t.post_id JOIN users u ON u.id = p.user_id
-           WHERE t.tag GLOB ? AND p.privacy = 'public' AND u.private_account = 0 AND ${PUBLIC_USER}
+           WHERE t.tag GLOB ? AND p.privacy = 'public' AND p.held = 0 AND u.private_account = 0 AND ${PUBLIC_USER}
            GROUP BY t.tag ORDER BY (t.tag = ?) DESC, posts DESC LIMIT 5`,
           gp(tag), tag,
         )
@@ -212,7 +212,7 @@ module.exports = function discoverRoutes(ctx) {
     const stats = await db.get(
       `SELECT COUNT(DISTINCT p.id) AS posts, COALESCE(SUM((SELECT COALESCE(SUM(vv.plays), 0) FROM video_views vv WHERE vv.post_id = t.post_id) + p.guest_views), 0) AS views
        FROM post_tags t JOIN posts p ON p.id = t.post_id JOIN users u ON u.id = p.user_id
-       WHERE t.tag GLOB ? AND p.privacy = 'public' AND u.private_account = 0 AND ${PUBLIC_USER}`,
+       WHERE t.tag GLOB ? AND p.privacy = 'public' AND p.held = 0 AND u.private_account = 0 AND ${PUBLIC_USER}`,
       ge(tag),
     );
     res.json({ tag: { tag, posts: stats.posts, views: stats.views } });

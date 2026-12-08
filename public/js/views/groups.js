@@ -5,7 +5,7 @@
 // et on y partage des publications ; l'administration d'AURUM le modère.
 import { api, enc, forget, preload } from '../api.js';
 import { keptGroup } from '../prefetch.js';
-import { store, isPolling } from '../store.js';
+import { store, isPolling, pushing } from '../store.js';
 import { navigate } from '../router.js';
 import { h, icon, avatar, groupAvatar, emptyState, dayLabel, autosize, toast, modal, debounce, verifiedMark, short, confirmDialog, copyWithToast } from '../dom.js';
 import { reportDialog } from '../components/report.js';
@@ -635,7 +635,7 @@ export async function groupThread(ctx, threadHost, groupId, { loadList }) {
   function lost(text) {
     if (gone) return;
     gone = true;
-    clearInterval(poll);
+    clearTimeout(poll);
     compose.replaceWith(h('p', { class: 'dm-blocked' }, text));
     loadList();
   }
@@ -654,7 +654,7 @@ export async function groupThread(ctx, threadHost, groupId, { loadList }) {
   };
   const showTyping = (list) => {
     const atBottom = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 80;
-    const until = Date.now() + (isPolling() ? 6500 : 4000);
+    const until = Date.now() + (isPolling() && !pushing() ? 6500 : 4000);
     for (const t of list) if (t.id !== meId) typers.set(t.id, { name: t.name, until });
     paintTyping();
     if (atBottom) toBottom();
@@ -711,12 +711,29 @@ export async function groupThread(ctx, threadHost, groupId, { loadList }) {
       if (d.removed) lost('Tu ne fais plus partie de ce groupe.');
       else fetchNew();
     }),
+    // Évènements instantanés (Ably) qui reprennent : la conversation est relue aussitôt
+    store.on('rt:push', (up) => {
+      if (up) fetchNew();
+      loop();
+    }),
   ];
-  if (isPolling()) poll = setInterval(() => !document.hidden && fetchNew(), 3000);
+  // Sur Vercel, relecture toutes les 3 secondes ; toutes les 20 s quand Ably envoie les évènements
+  // (« Tout le monde » : « écrit… » lu à ces relectures, pour ménager le quota gratuit d'Ably)
+  let left = false;
+  const loop = () => {
+    clearTimeout(poll);
+    if (left || gone || !isPolling()) return;
+    poll = setTimeout(async () => {
+      if (!document.hidden) await fetchNew().catch(() => {});
+      loop();
+    }, pushing() ? 20000 : 3000);
+  };
+  loop();
   if (!opened) fetchNew();
   ctx.onCleanup(() => {
+    left = true;
     offs.forEach((fn) => fn());
-    clearInterval(poll);
+    clearTimeout(poll);
   });
 
   threadHost.append(

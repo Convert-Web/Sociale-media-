@@ -203,6 +203,8 @@ function slide(post) {
     if (post.duetOf) chips.push(h('a', { class: 'info-chip', href: `/@${enc(post.duetOf.username)}/video/${post.duetOf.id}` }, icon('duet', 'icon-xs'), `Duo avec @${post.duetOf.username}`));
     if (post.stitchOf) chips.push(h('a', { class: 'info-chip', href: `/@${enc(post.stitchOf.username)}/video/${post.stitchOf.id}` }, icon('scissors', 'icon-xs'), `Stitch avec @${post.stitchOf.username}`));
     if (post.privacy !== 'public') chips.push(h('span', { class: 'info-chip' }, icon(post.privacy === 'private' ? 'lock' : 'friends', 'icon-xs'), post.privacy === 'private' ? 'Moi uniquement' : 'Amis'));
+    // Masquée en attendant l'administration (signalée par plusieurs personnes, ou image repérée)
+    if (post.held) chips.push(h('span', { class: 'info-chip' }, icon('eyeOff', 'icon-xs'), post.mine ? 'En vérification : visible seulement par toi' : 'Masquée en attendant ta décision'));
     const soundLine = post.sound
       ? h('a', { class: 'info-sound', href: `/son/${post.sound.id}` }, icon('music', 'icon-xs'), h('span', null, post.sound.title))
       : null;

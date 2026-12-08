@@ -9,6 +9,7 @@ const { learn, SIGNALS } = require('../feed');
 const { assertClean } = require('../contentFilter');
 const { CATEGORIES } = require('../catalog');
 const phones = require('../phone');
+const emailCodes = require('../emailCode');
 const { rewardInvite } = require('../wallet');
 
 function validatePassword(pw) {
@@ -46,6 +47,10 @@ module.exports = function authRoutes(ctx) {
       config: {
         appName: config.appName,
         realtime: config.realtime,
+        // Évènements instantanés par Ably (Vercel avec une clé) : l'application demande son jeton
+        push: Boolean(ctx.ably) || undefined,
+        // LIVE redistribué par Cloudflare (le créateur n'envoie son image qu'une fois)
+        liveSfu: Boolean(ctx.cfRealtime?.sfu) || undefined,
         version: config.version,
         videoMaxBytes: config.videoMaxBytes,
         videoMaxSeconds: config.videoMaxSeconds,
@@ -53,6 +58,7 @@ module.exports = function authRoutes(ctx) {
         currency: config.currency,
         stripeEnabled: Boolean(ctx.stripe),
         phoneVerification: Boolean(config.phone?.verify),
+        emailVerification: emailCodes.enabled(ctx),
         inviteReward: config.invite.coins && config.invite.perDay && config.invite.max ? config.invite : null,
         demoPayments: config.demoPayments,
         categories: CATEGORIES,
@@ -91,6 +97,17 @@ module.exports = function authRoutes(ctx) {
     res.json({ ok: true });
   });
 
+  // Nouveau code de confirmation par courriel (« Renvoyer le code »)
+  r.post('/auth/email/code', async (req, res) => {
+    if (!emailCodes.enabled(ctx)) fail(404, 'La confirmation par courriel n’est pas activée.');
+    assertHuman(req.body);
+    const email = text(req.body.email, { field: 'E-mail', required: true, max: 120 }).toLowerCase();
+    if (!EMAIL_RE.test(email)) fail(400, 'Adresse e-mail invalide.', 'EMAIL_INVALID');
+    if (isDisposable(email)) fail(400, 'Les adresses e-mail jetables ne sont pas acceptées.', 'EMAIL_INVALID');
+    await emailCodes.sendCode(ctx, email, req.ip);
+    res.json({ ok: true });
+  });
+
   r.post('/auth/signup', async (req, res) => {
     assertHuman(req.body); // champ piège et délai minimal : les robots sont refusés
     checkBirthdate(req.body.birthdate);
@@ -116,6 +133,16 @@ module.exports = function authRoutes(ctx) {
     const phoneHash = await phones.hashPhone(ctx, phone);
     const PHONE_TAKEN = 'Un compte existe déjà avec ce numéro de téléphone.';
     if (await db.get('SELECT 1 FROM users WHERE phone_hash = ?', phoneHash)) fail(409, PHONE_TAKEN, 'PHONE_TAKEN');
+    // Confirmation de l'adresse : tout le reste est en ordre, le code part maintenant ; le
+    // formulaire est renvoyé avec le code reçu
+    const emailCheck = emailCodes.enabled(ctx);
+    if (emailCheck) {
+      if (!String(req.body.emailCode || '').trim()) {
+        await emailCodes.sendCode(ctx, email, req.ip);
+        return res.json({ codeSent: true, email });
+      }
+      await emailCodes.checkCode(ctx, email, req.body.emailCode);
+    }
 
     const hash = await hashPassword(password);
     const now = Date.now();
@@ -123,8 +150,8 @@ module.exports = function authRoutes(ctx) {
     let lastInsertRowid;
     try {
       ({ lastInsertRowid } = await db.run(
-        'INSERT INTO users (username, email, password_hash, display_name, is_admin, created_at, phone_hash, phone_verified_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-        username, email, hash, displayName, isAdmin, now, phoneHash, config.phone?.verify ? now : null,
+        'INSERT INTO users (username, email, password_hash, display_name, is_admin, created_at, phone_hash, phone_verified_at, email_verified_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        username, email, hash, displayName, isAdmin, now, phoneHash, config.phone?.verify ? now : null, emailCheck ? now : null,
       ));
     } catch (err) {
       // Deux inscriptions envoyées en même temps : la base n'en garde qu'une
@@ -133,6 +160,7 @@ module.exports = function authRoutes(ctx) {
       fail(409, 'Ce nom d’utilisateur ou cet e-mail vient d’être pris.', 'USERNAME_TAKEN');
     }
     await phones.dropCode(ctx, phoneHash);
+    if (emailCheck) await emailCodes.dropCode(ctx, email);
     // Sans ADMIN_EMAILS, le tout premier compte d'une base neuve devient administrateur (une seule fois)
     if (!config.adminEmails.length) {
       const { changes } = await db.run(

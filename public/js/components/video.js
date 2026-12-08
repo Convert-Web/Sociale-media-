@@ -245,14 +245,17 @@ export async function readVideoInfo(file, { knownDuration = 0 } = {}) {
 // réseau. Échec réseau : erreur « connexion » (l'envoi reprendra là où il s'est arrêté)
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const backOnline = () => (navigator.onLine === false ? new Promise((r) => addEventListener('online', r, { once: true })) : null);
-// Un morceau, avec l'avancement octet par octet (le pourcentage bouge même sur une connexion lente)
-function sendPart(url, part, onBytes) {
+// Un morceau, avec l'avancement octet par octet (le pourcentage bouge même sur une connexion lente).
+// Envoi direct (R2) : adresse signée, sans cookie ni en-tête de l'application.
+function sendPart(url, part, onBytes, direct = false) {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open('PUT', url);
-    xhr.withCredentials = true;
-    xhr.setRequestHeader('x-vibz', '1');
-    xhr.setRequestHeader('content-type', 'application/octet-stream');
+    if (!direct) {
+      xhr.withCredentials = true;
+      xhr.setRequestHeader('x-vibz', '1');
+      xhr.setRequestHeader('content-type', 'application/octet-stream');
+    }
     xhr.upload.onprogress = (e) => onBytes?.(e.loaded);
     xhr.onload = () => {
       if (xhr.status >= 200 && xhr.status < 300) return resolve();
@@ -270,22 +273,46 @@ function sendPart(url, part, onBytes) {
   });
 }
 
-async function putChunk(id, i, part, onBytes) {
+async function putChunk(up, i, part, onBytes) {
   for (let tries = 1; ; tries++) {
     try {
       await backOnline();
-      await sendPart(`/api/videos/${id}/chunks/${i}`, part, onBytes);
+      await sendPart(up.direct ? up.urls[i] : `/api/videos/${up.id}/chunks/${i}`, part, onBytes, up.direct);
+      if (up.direct) up.okParts = (up.okParts || 0) + 1;
       return;
     } catch (err) {
       onBytes?.(0); // ce morceau repart de zéro
-      if (tries >= 8 || (err.status < 500 && err.status !== 0 && err.status !== 429)) throw err;
+      // Envoi direct dont rien n'est encore passé : vite rendu à uploadVideo (R2 refuse peut-être ce site)
+      const limit = up.direct && !up.okParts && err.status === 0 ? 2 : 8;
+      if (tries >= limit || (err.status < 500 && err.status !== 0 && err.status !== 429)) {
+        err.direct = up.direct; // refus de R2, pas de l'application
+        throw err;
+      }
       await sleep(Math.min(4000, 700 * tries));
     }
   }
 }
 
-// Morceaux envoyés quatre à la fois ; onSent(i, octets) dès que le serveur a reçu un morceau
-async function sendChunks(id, list, onSent, onPartial) {
+// Envoi direct vers R2 refusé par ce téléphone ou ce réseau alors que l'application, elle, répond
+// (réglage CORS du compartiment absent, filtre réseau…) : envois par le serveur pendant un jour
+const R2_OFF = 'vibz:r2-off';
+function directAllowed() {
+  try {
+    return !(Number(localStorage.getItem(R2_OFF) || 0) > Date.now());
+  } catch {
+    return true;
+  }
+}
+async function appReachable() {
+  try {
+    return (await fetch(`/manifest.webmanifest?joignable=${Date.now()}`, { method: 'HEAD', cache: 'no-store' })).ok;
+  } catch {
+    return false;
+  }
+}
+
+// Morceaux envoyés quatre à la fois ; onSent(i, octets) dès que le serveur (ou R2) a reçu un morceau
+async function sendChunks(up, list, onSent, onPartial) {
   let failed = null;
   let next = 0;
   const partial = new Map(); // morceau en cours → octets déjà partis
@@ -294,11 +321,12 @@ async function sendChunks(id, list, onSent, onPartial) {
     while (!failed && next < list.length) {
       const { i, part } = list[next++];
       try {
-        await putChunk(id, i, part, (bytes) => {
+        await putChunk(up, i, part, (bytes) => {
           partial.set(i, bytes);
           report();
         });
         partial.delete(i);
+        report(); // octets de ce morceau retirés de « en cours » avant de les compter comme reçus
         onSent(i, part.size);
       } catch (err) {
         failed = failed || err;
@@ -309,10 +337,11 @@ async function sendChunks(id, list, onSent, onPartial) {
   if (failed) throw failed;
 }
 
-function openUpload({ mime, size, info }) {
+function openUpload({ mime, size, info, direct }) {
   const fd = new FormData();
   fd.append('mime', mime);
   fd.append('size', String(size));
+  if (direct) fd.append('direct', '1'); // ce téléphone sait envoyer directement à R2
   fd.append('duration', String(info.duration));
   if (info.width) fd.append('width', String(info.width));
   if (info.height) fd.append('height', String(info.height));
@@ -321,9 +350,10 @@ function openUpload({ mime, size, info }) {
 }
 
 // Publie la vidéo D'ORIGINE, octet pour octet : aucune recompression, donc la qualité exacte du
-// tournage. Elle part en morceaux de 1 Mo, quatre à la fois. L'envoi est reprenable : memo garde
-// l'envoi ouvert sur le serveur et les morceaux déjà reçus ; après une coupure, seuls les morceaux
-// manquants repartent. Renvoie la vidéo à joindre à la publication.
+// tournage. Elle part en morceaux de 1 Mo, quatre à la fois (avec Cloudflare R2 : en parties de
+// 8 Mo envoyées directement à R2). L'envoi est reprenable : memo garde l'envoi ouvert et les
+// morceaux déjà reçus ; après une coupure, seuls les morceaux manquants repartent. Renvoie la vidéo
+// à joindre à la publication.
 export async function uploadVideo(file, info, onStep, memo = {}) {
   if (file.size > maxVideoBytes()) throw new Error(tooBig(file.size));
   const t0 = Date.now();
@@ -337,10 +367,25 @@ export async function uploadVideo(file, info, onStep, memo = {}) {
   for (let fresh = false; ; fresh = true) {
     if (!memo.upload) {
       onStep?.('prepare', 0);
-      const { id, chunkSize, chunks } = await openUpload({ mime, size: file.size, info });
-      memo.upload = { id, chunkSize, chunks, sent: new Set() };
+      const o = await openUpload({ mime, size: file.size, info, direct: !memo.noDirect && directAllowed() });
+      memo.upload = { id: o.id, chunkSize: o.chunkSize, chunks: o.chunks, sent: new Set(), direct: Boolean(o.direct), urls: o.urls || null, urlsAt: Date.now() };
     }
     const up = memo.upload;
+    // Envoi direct repris : adresses renouvelées (valables 3 h) et parties que R2 a déjà
+    if (up.direct && (!up.urls || Date.now() - up.urlsAt > 3600 * 1000)) {
+      try {
+        const { urls, have } = await api.get(`/api/videos/${up.id}/urls`);
+        Object.assign(up, { urls, urlsAt: Date.now(), sent: new Set(have) });
+      } catch (err) {
+        if (err.status === 404) {
+          memo.upload = null; // envoi effacé entre-temps (plus de 6 h) : on en ouvre un neuf
+          if (!fresh) continue;
+        } else {
+          memo.resumed = (memo.resumed || 0) + 1;
+        }
+        throw err;
+      }
+    }
     const left = [];
     let done = 0;
     for (let i = 0; i < up.chunks; i++) {
@@ -351,10 +396,10 @@ export async function uploadVideo(file, info, onStep, memo = {}) {
     onStep?.('upload', done / file.size);
     try {
       let inFlight = 0;
-      await sendChunks(up.id, left, (i, n) => {
+      await sendChunks(up, left, (i, n) => {
         up.sent.add(i);
         done += n;
-        onStep?.('upload', (done + inFlight) / file.size);
+        onStep?.('upload', Math.min(1, (done + inFlight) / file.size));
       }, (bytes) => {
         inFlight = bytes;
         onStep?.('upload', Math.min(0.98, (done + inFlight) / file.size));
@@ -365,13 +410,36 @@ export async function uploadVideo(file, info, onStep, memo = {}) {
       memo.upload = null;
       return video;
     } catch (err) {
+      // Envoi direct dont aucune partie n'est passée, alors que l'application répond : R2 refuse
+      // ce site ou ce réseau. La vidéo repart aussitôt par le serveur (et ce téléphone s'en souvient).
+      if (err.direct && !up.okParts && err.status === 0 && !memo.noDirect && (await appReachable())) {
+        memo.noDirect = true;
+        try {
+          localStorage.setItem(R2_OFF, String(Date.now() + 24 * 3600 * 1000));
+        } catch {
+          /* pour cet envoi seulement */
+        }
+        reportImportIssue(file, 'envoi direct', new Error('Envoi direct vers Cloudflare R2 refusé (réglage CORS du compartiment ?)'));
+        api.del(`/api/videos/${up.id}`).catch(() => {});
+        memo.upload = null;
+        continue;
+      }
       if (!fresh && err.status === 404) {
         memo.upload = null; // envoi effacé du serveur entre-temps (plus de 6 h) : on en ouvre un neuf
         continue;
       }
       if (!fresh && err.status === 409) {
-        up.sent.clear(); // un morceau manque au serveur : tout est renvoyé dans le même envoi
+        // Un morceau manque : tout est renvoyé dans le même envoi (direct : seulement ce qui manque à R2)
+        if (up.direct) up.urls = null;
+        else up.sent.clear();
         continue;
+      }
+      // Partie refusée par R2 (adresse périmée…) : adresses et parties reçues relues, puis reprise
+      if (err.direct && err.status >= 400) {
+        up.urls = null;
+        if (!fresh) continue;
+        memo.resumed = (memo.resumed || 0) + 1;
+        throw err;
       }
       if (err.status >= 400 && err.status < 500 && err.status !== 408 && err.status !== 429) {
         api.del(`/api/videos/${up.id}`).catch(() => {}); // refus définitif : la place est libérée
@@ -760,7 +828,7 @@ export function preloadStart(v, prio = PRIO.later) {
 // premier morceau (de quoi démarrer aussitôt, la suite arrive pendant la lecture) est gardé sur le
 // téléphone (sw.js et cache du navigateur), sans occuper la mémoire. Un morceau à la fois, et
 // seulement quand rien de plus urgent ne se télécharge.
-const PUBLIC_VIDEO = /^\/media\/v\/[a-f0-9]{32}\.(mp4|webm)$/;
+const PUBLIC_VIDEO = /^\/media\/[vr]\/[a-f0-9]{32}\.(mp4|webm)$/; // dans la base (v) ou dans R2 (r)
 const warmQueue = [];
 const warmSeen = new Set();
 let warming = false;
@@ -902,7 +970,7 @@ export function reportVideoIssue(kind, v, detail = {}) {
     keepalive: true,
   }).catch(() => {});
 }
-const idOf = (v) => /\/media\/v\/([a-f0-9]{32})/.exec(v?.url || '')?.[1] || null;
+const idOf = (v) => /\/media\/[vr]\/([a-f0-9]{32})/.exec(v?.url || '')?.[1] || null;
 
 // Import impossible : signalé à l'administration (format, poids, étape, message), sans le fichier
 export function reportImportIssue(file, step, err) {
