@@ -9,6 +9,7 @@ const { FIELDS, getLegal, saveLegal, missing } = require('../legal');
 const analytics = require('../analytics');
 const V = require('../videos');
 const { R2Error } = require('../r2');
+const { liveUsage } = require('../cfrealtime');
 
 module.exports = function adminRoutes(ctx) {
   const r = express.Router();
@@ -34,6 +35,13 @@ module.exports = function adminRoutes(ctx) {
       maxWrites: ctx.r2.maxOpsA,
       inDatabase: { videos: inDb.n, bytes: inDb.bytes },
     };
+  }
+
+  // Cloudflare Realtime (null sans réglages) : relais et diffusion, consommation estimée du mois
+  async function realtimeStatus() {
+    if (!ctx.cfRealtime) return null;
+    const usage = await liveUsage(ctx);
+    return { ...ctx.cfRealtime.status(), usedBytes: usage.usedBytes, hours: Math.round(usage.hours * 10) / 10, maxBytes: ctx.cfRealtime.maxBytes };
   }
 
   r.get('/admin/overview', async (_req, res) => {
@@ -68,6 +76,9 @@ module.exports = function adminRoutes(ctx) {
       totals,
       signups,
       storage: { usedBytes: await V.storageUsed(ctx), maxBytes: config.videoStorageBytes, r2: await r2Status() },
+      live: { realtime: await realtimeStatus(), maxViewers: config.liveMaxViewers, maxViewersSfu: config.liveMaxViewersSfu },
+      // Messages instantanés : Ably (null sans clé : relecture régulière par les téléphones)
+      ably: ctx.ably ? ctx.ably.status() : null,
       payments: { stripe: Boolean(ctx.stripe), demo: config.demoPayments, webhook: Boolean(config.stripe.webhookSecret) },
       mail: { provider: ctx.mailer.provider || null },
       legalMissing: missing(await getLegal(ctx)),

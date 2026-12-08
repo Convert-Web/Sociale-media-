@@ -49,6 +49,8 @@ module.exports = function authRoutes(ctx) {
         realtime: config.realtime,
         // Évènements instantanés par Ably (Vercel avec une clé) : l'application demande son jeton
         push: Boolean(ctx.ably) || undefined,
+        // LIVE redistribué par Cloudflare (le créateur n'envoie son image qu'une fois)
+        liveSfu: Boolean(ctx.cfRealtime?.sfu) || undefined,
         version: config.version,
         videoMaxBytes: config.videoMaxBytes,
         videoMaxSeconds: config.videoMaxSeconds,

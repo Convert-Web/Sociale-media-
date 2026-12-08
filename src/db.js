@@ -749,6 +749,15 @@ const COLUMNS = [
   // R2 en cours (identifiant de l'envoi en plusieurs parties, y compris pendant un déplacement)
   ['videos', 'storage', "TEXT NOT NULL DEFAULT 'db'"],
   ['videos', 'upload_id', 'TEXT'],
+  // LIVE avec Cloudflare Realtime : session de diffusion du créateur (en préparation, puis en
+  // service), temps regardé par Cloudflare (estimation de la consommation) ; pour chaque spectateur,
+  // le chemin de l'image ('sfu' : diffusion ; 'relay' : relais TURN) et sa session de réception
+  ['lives', 'sfu_pending', 'TEXT'],
+  ['lives', 'sfu_session', 'TEXT'],
+  ['lives', 'billed_ms', 'INTEGER NOT NULL DEFAULT 0'],
+  ['live_viewers', 'via', 'TEXT'],
+  ['live_viewers', 'sfu_session', 'TEXT'],
+  ['live_viewers', 'sfu_from', 'TEXT'],
 ];
 
 // Compteurs des publications : chaque ajout ou retrait (J'aime, commentaire, favori, republication,

@@ -132,9 +132,22 @@ const config = {
     maxBytes: Math.round(Math.max(0.1, Number(env.R2_MAX_GB) || 9.5) * 1e9),
     maxOpsA: Math.max(1000, Number(env.R2_MAX_WRITES) || 900000),
   },
-  // LIVE : serveurs ICE et nombre de spectateurs par LIVE (chaque spectateur reçoit l'image directement)
+  // Cloudflare Realtime (LIVE) : relais TURN (CF_TURN_KEY_ID, CF_TURN_KEY_API_TOKEN) et diffusion
+  // SFU (CF_SFU_APP_ID, CF_SFU_APP_SECRET), 1 000 Go gratuits par mois à eux deux. Plafond par
+  // défaut 900 Go estimés : au-delà, les nouveaux spectateurs reçoivent l'image du créateur.
+  cfRealtime: {
+    turnKeyId: (env.CF_TURN_KEY_ID || '').trim(),
+    turnToken: (env.CF_TURN_KEY_API_TOKEN || '').trim(),
+    appId: (env.CF_SFU_APP_ID || '').trim(),
+    appSecret: (env.CF_SFU_APP_SECRET || '').trim(),
+    maxBytes: Math.round(Math.max(1, Number(env.CF_REALTIME_MAX_GB) || 900) * 1e9),
+  },
+  // LIVE : serveurs ICE et nombre de spectateurs par LIVE. Sans diffusion Cloudflare, chaque
+  // spectateur reçoit l'image directement du téléphone du créateur (25 par défaut) ; avec, le
+  // créateur l'envoie une seule fois (300 par défaut).
   ice: iceServers(),
   liveMaxViewers: Math.max(1, Number(env.LIVE_MAX_VIEWERS) || 25),
+  liveMaxViewersSfu: Math.max(1, Number(env.LIVE_MAX_VIEWERS_SFU) || 300),
   // Contenu de démonstration ajouté automatiquement au premier démarrage (développement uniquement)
   seedDemo: bool(env.SEED_DEMO, false),
 };

@@ -1,8 +1,10 @@
 // LIVE : liste des directs, studio du créateur et écran du spectateur.
-// L'image passe directement du téléphone du créateur à celui de chaque spectateur (WebRTC) ;
-// la mise en relation et le fil du direct (commentaires, cœurs, cadeaux) passent par de simples
-// requêtes répétées, ce qui fonctionne sur tous les hébergeurs (Vercel compris). Avec Ably (si le
-// serveur en a la clé), ils arrivent aussi instantanément et les requêtes s'espacent.
+// L'image passe directement du téléphone du créateur à celui de chaque spectateur (WebRTC) ; avec
+// Cloudflare Realtime (si le serveur en a les clés), le créateur l'envoie une seule fois à
+// Cloudflare, qui la redistribue, et l'image directe reste le secours. La mise en relation et le fil
+// du direct (commentaires, cœurs, cadeaux) passent par de simples requêtes répétées, ce qui
+// fonctionne sur tous les hébergeurs (Vercel compris). Avec Ably (si le serveur en a la clé), ils
+// arrivent aussi instantanément et les requêtes s'espacent.
 import { api, enc } from '../api.js';
 import { store } from '../store.js';
 import { openStream } from '../ably.js';
@@ -15,6 +17,21 @@ const viewersLabel = (n) => `${short(n)} ${n > 1 ? 'spectateurs' : 'spectateur'}
 import { openSheet, closeSheet } from '../components/sheet.js';
 import { needLogin, follow } from '../components/actions.js';
 import { reportDialog } from '../components/report.js';
+
+// Liaison qui passe par un relais TURN (comptée par le serveur dans la consommation de Cloudflare)
+async function viaRelay(pc) {
+  try {
+    const stats = await pc.getStats();
+    let pair = null;
+    stats.forEach((x) => {
+      if (x.type === 'transport' && x.selectedCandidatePairId) pair = stats.get(x.selectedCandidatePairId);
+    });
+    if (!pair) stats.forEach((x) => x.type === 'candidate-pair' && (x.selected || x.nominated) && x.state === 'succeeded' && (pair = x));
+    return Boolean(pair) && [stats.get(pair.localCandidateId), stats.get(pair.remoteCandidateId)].some((c) => c?.candidateType === 'relay');
+  } catch {
+    return false;
+  }
+}
 
 // Attente de la collecte des candidats ICE (description complète envoyée en une fois)
 function waitIce(pc, ms = 2500) {
@@ -243,6 +260,11 @@ async function viewerView(ctx, username) {
   let rt = null; // connexion Ably du LIVE
   let rtUp = false;
   let endShown = false;
+  let viaSfu = false; // image reçue par la diffusion Cloudflare
+  let noSfu = false; // diffusion refusée sur ce téléphone : image directe du créateur
+  let relayed = false; // image directe passée par le relais Cloudflare
+  let relayCheck = 0;
+  let lastResync = 0;
 
   // Fil du direct, par la relecture ou par Ably : chaque évènement une seule fois
   const shown = new Set();
@@ -291,25 +313,35 @@ async function viewerView(ctx, username) {
     if (destroyed || ended) return;
     clearTimeout(retryTimer);
     pc?.close();
+    pc = null;
+    awaitingAnswer = false;
     try {
-      const j = await api.post(`/api/live/${live.id}/join`, peer ? { peer } : {});
+      const j = await api.post(`/api/live/${live.id}/join`, { ...(peer ? { peer } : {}), ...(noSfu ? { p2p: 1 } : {}) });
       peer = j.peer;
+      if (j.noSfu) noSfu = true;
       if (!after) for (const e of j.recent) take(e);
       listen();
-      pc = new RTCPeerConnection({ iceServers: j.iceServers });
-      pc.addTransceiver('video', { direction: 'recvonly' });
-      pc.addTransceiver('audio', { direction: 'recvonly' });
-      pc.ontrack = (e) => {
-        const stream = e.streams[0] || new MediaStream([e.track]);
-        if (video.srcObject !== stream) video.srcObject = stream;
+      if (destroyed || ended) return;
+      const conn = new RTCPeerConnection({ iceServers: j.iceServers });
+      pc = conn;
+      viaSfu = Boolean(j.sfu);
+      relayed = false;
+      relayCheck = 0;
+      // Image et son réunis dans un même flux (la diffusion peut les envoyer séparément)
+      const remote = new MediaStream();
+      conn.ontrack = (e) => {
+        if (pc !== conn) return;
+        remote.addTrack(e.track);
+        if (video.srcObject !== remote) video.srcObject = remote;
         video.play().catch(() => {
           video.muted = true;
           unmute.hidden = false;
           video.play().catch(() => {});
         });
       };
-      pc.onconnectionstatechange = () => {
-        const s = pc.connectionState;
+      conn.onconnectionstatechange = () => {
+        if (pc !== conn) return;
+        const s = conn.connectionState;
         if (s === 'connected') status.hidden = true;
         if (s === 'failed') {
           status.hidden = false;
@@ -319,18 +351,45 @@ async function viewerView(ctx, username) {
         if (s === 'disconnected') {
           status.hidden = false;
           status.replaceChildren(spinner(), h('span', null, 'Reconnexion…'));
-          retryTimer = setTimeout(() => pc.connectionState !== 'connected' && connect(), 6000);
+          retryTimer = setTimeout(() => pc === conn && conn.connectionState !== 'connected' && connect(), 6000);
         }
       };
-      await pc.setLocalDescription(await pc.createOffer());
-      await waitIce(pc);
-      const sent = await api.post(`/api/live/${live.id}/offer`, { peer, sdp: pc.localDescription.sdp });
+      if (j.sfu) {
+        // Diffusion Cloudflare : ce téléphone répond à l'offre de Cloudflare, l'image arrive aussitôt
+        await conn.setRemoteDescription({ type: 'offer', sdp: j.sfu.sdp });
+        await conn.setLocalDescription(await conn.createAnswer());
+        await waitIce(conn, 1000);
+        if (pc !== conn) return;
+        try {
+          await api.post(`/api/live/${live.id}/sfu/answer`, { peer, sdp: conn.localDescription.sdp });
+        } catch (err) {
+          if (err.code === 'LIVE_ENDED') throw err;
+          noSfu = true; // refusée : image directe du créateur
+          retryTimer = setTimeout(connect, 300);
+          return;
+        }
+        // Toujours pas d'image au bout de 10 s (réseau qui bloque Cloudflare) : image directe
+        retryTimer = setTimeout(() => {
+          if (pc !== conn || conn.connectionState === 'connected') return;
+          noSfu = true;
+          connect();
+        }, 10000);
+        return;
+      }
+      conn.addTransceiver('video', { direction: 'recvonly' });
+      conn.addTransceiver('audio', { direction: 'recvonly' });
+      await conn.setLocalDescription(await conn.createOffer());
+      await waitIce(conn);
+      if (pc !== conn) return;
+      const sent = await api.post(`/api/live/${live.id}/offer`, { peer, sdp: conn.localDescription.sdp });
       offerId = sent?.id || 0;
       awaitingAnswer = true;
       // Pas de réponse au bout de 15 s : nouvelle tentative
       retryTimer = setTimeout(() => awaitingAnswer && connect(), 15000);
     } catch (err) {
       if (err.code === 'LIVE_FULL' || err.code === 'LIVE_ENDED') {
+        // (complet au retour de la diffusion vers l'image directe : nouvel essai à la relecture suivante)
+        status.hidden = false;
         status.replaceChildren(h('span', null, err.message));
         if (err.code === 'LIVE_ENDED') showEnded();
         return;
@@ -358,7 +417,17 @@ async function viewerView(ctx, username) {
     inflight = true;
     clearTimeout(pollTimer);
     try {
-      const d = await api.get(`/api/live/${live.id}/poll?peer=${peer || ''}&after=${after}`);
+      // Image directe : passe-t-elle par le relais Cloudflare ? (vérifié toutes les 10 s)
+      if (pc && !viaSfu && pc.connectionState === 'connected' && Date.now() - relayCheck > 10000) {
+        relayCheck = Date.now();
+        relayed = await viaRelay(pc);
+      }
+      const d = await api.get(`/api/live/${live.id}/poll?peer=${peer || ''}&after=${after}${relayed && !viaSfu ? '&relay=1' : ''}`);
+      // Diffusion changée (le créateur s'y est relié, ou l'a quittée) : reconnexion, 20 s au plus souvent
+      if (d.resync && !(d.resync === 'sfu' && noSfu) && Date.now() - lastResync > 20000) {
+        lastResync = Date.now();
+        connect();
+      }
       if (d.answer && pc && pc.signalingState === 'have-local-offer') {
         awaitingAnswer = false;
         clearTimeout(retryTimer);
@@ -446,8 +515,8 @@ async function hostView(ctx) {
       video.srcObject = stream;
       video.classList.toggle('mirror', facing === 'user');
       status.hidden = true;
-      // Connexions déjà ouvertes : la nouvelle caméra remplace l'ancienne
-      for (const pc of peers.values()) {
+      // Connexions déjà ouvertes (spectateurs et diffusion) : la nouvelle caméra remplace l'ancienne
+      for (const pc of [...peers.values(), pcSfu].filter(Boolean)) {
         for (const sender of pc.getSenders()) {
           const track = stream.getTracks().find((t) => t.kind === sender.track?.kind);
           if (track) sender.replaceTrack(track).catch(() => {});
@@ -469,6 +538,14 @@ async function hostView(ctx) {
   const peers = new Map();
   let live = null;
   let iceServers = [];
+  // Diffusion Cloudflare : l'image part une seule fois vers Cloudflare, qui la redistribue
+  let sfuCfg = null; // proposée par le serveur au lancement ({ maxBitrate })
+  let pcSfu = null;
+  let sfuOn = false; // liaison établie (annoncée au serveur à chaque signe de vie)
+  let sfuGaveUp = false; // essais épuisés : les spectateurs repassent en image directe
+  let sfuTries = 0;
+  let sfuTimer = 0;
+  let hiddenAt = 0;
   let after = 0;
   let pollTimer = 0;
   let clockTimer = 0;
@@ -492,13 +569,91 @@ async function hostView(ctx) {
     if (live) await finish({ silent: true });
     leaveRoom();
   } }, icon('x'));
-  const setup = h('div', { class: 'live-setup' }, h('div', { class: 'live-setup-who' }, avatar(me, 'md'), h('b', null, me.displayName)), title, h('p', { class: 'muted small' }, 'Tes abonnés seront prévenus dès que tu passes en LIVE. Les spectateurs reçoivent l’image directement depuis ton appareil.'), startBtn);
+  const setup = h('div', { class: 'live-setup' }, h('div', { class: 'live-setup-who' }, avatar(me, 'md'), h('b', null, me.displayName)), title, h('p', { class: 'muted small' }, store.config?.liveSfu ? 'Tes abonnés seront prévenus dès que tu passes en LIVE.' : 'Tes abonnés seront prévenus dès que tu passes en LIVE. Les spectateurs reçoivent l’image directement depuis ton appareil.'), startBtn);
   const hostTop = h('header', { class: 'live-top' }, h('span', { class: 'live-host' }, avatar(me, 'sm'), h('span', null, h('b', null, me.displayName), viewersEl)), h('span', { class: 'grow' }), h('span', { class: 'live-badge', hidden: true }, 'LIVE'), clock, endBtn, close);
   clock.hidden = true;
   const root = h('div', { class: 'live-room host' }, video, status, chat.gifts, chat.hearts, hostTop,
     h('div', { class: 'live-tools' }, flip, mic),
     h('footer', { class: 'live-bottom' }, chat.list, statsEl),
     setup);
+
+  // Envoi de l'image à la diffusion Cloudflare (débit plafonné : consommation estimée par le serveur).
+  // Coupure : nouvel essai, 4 au plus. Pendant ce temps, les spectateurs de la diffusion gardent leur
+  // session (image figée quelques secondes, puis nouvelle session) ; essais épuisés : ils repassent
+  // tous en image directe, dans la limite des places du téléphone.
+  async function publishSfu() {
+    clearTimeout(sfuTimer);
+    if (!live || !sfuCfg || destroyed || !stream) return;
+    const id = live.id;
+    pcSfu?.close();
+    sfuOn = false;
+    sfuGaveUp = false;
+    const conn = new RTCPeerConnection({ iceServers, bundlePolicy: 'max-bundle' });
+    pcSfu = conn;
+    conn.onconnectionstatechange = () => {
+      if (pcSfu !== conn) return;
+      const st = conn.connectionState;
+      if (st === 'connected') {
+        clearTimeout(sfuTimer);
+        sfuOn = true;
+        sfuTries = 0;
+        pollSoon();
+      } else if (st === 'failed') {
+        sfuOn = false;
+        retrySfu();
+      } else if (st === 'disconnected') {
+        clearTimeout(sfuTimer);
+        sfuTimer = setTimeout(() => {
+          if (pcSfu !== conn || conn.connectionState === 'connected') return;
+          sfuOn = false;
+          retrySfu();
+        }, 5000);
+      }
+    };
+    try {
+      const sent = stream.getTracks().map((t) => ({
+        kind: t.kind,
+        tr: conn.addTransceiver(t, { direction: 'sendonly', streams: [stream], ...(t.kind === 'video' ? { sendEncodings: [{ maxBitrate: sfuCfg.maxBitrate }] } : {}) }),
+      }));
+      await conn.setLocalDescription(await conn.createOffer());
+      await waitIce(conn, 1000);
+      const r = await api.post(`/api/live/${id}/sfu`, { sdp: conn.localDescription.sdp, tracks: sent.map((x) => ({ mid: x.tr.mid, kind: x.kind })) });
+      if (pcSfu !== conn) return;
+      await conn.setRemoteDescription({ type: 'answer', sdp: r.sdp });
+      // Toujours pas relié au bout de 10 s : nouvel essai
+      clearTimeout(sfuTimer);
+      sfuTimer = setTimeout(() => {
+        if (pcSfu !== conn || conn.connectionState === 'connected') return;
+        sfuOn = false;
+        retrySfu();
+      }, 10000);
+    } catch (err) {
+      if (pcSfu !== conn) return;
+      conn.close();
+      pcSfu = null;
+      if (err.code !== 'LIVE_ENDED') retrySfu();
+    }
+  }
+  function retrySfu() {
+    clearTimeout(sfuTimer);
+    if (!live || destroyed) return;
+    sfuTries++;
+    if (sfuTries > 4) {
+      // Essais épuisés : les spectateurs repassent en image directe ; nouvel essai chaque minute
+      // (ils reviennent à la diffusion dès qu'elle répond de nouveau)
+      sfuGaveUp = true;
+      pollSoon();
+      sfuTimer = setTimeout(publishSfu, 60000);
+      return;
+    }
+    sfuTimer = setTimeout(publishSfu, [1000, 3000, 6000, 10000][sfuTries - 1]);
+  }
+  function stopSfu() {
+    clearTimeout(sfuTimer);
+    pcSfu?.close();
+    pcSfu = null;
+    sfuOn = false;
+  }
 
   async function answer(offer) {
     try {
@@ -557,22 +712,37 @@ async function hostView(ctx) {
       onState: (up) => (rtUp = up),
     });
   }
-  // Signe de vie, offres, départs, fil, compteurs : chaque seconde ; toutes les 3 s avec Ably
+  // Signe de vie, offres, départs, fil, compteurs : chaque seconde ; toutes les 3 s avec Ably.
+  // « sfu » : la liaison à la diffusion Cloudflare est établie (1) ou abandonnée (0) ; rien pendant
+  // une reconnexion (le serveur garde la session que suivent les spectateurs).
+  let polling = false;
   async function poll() {
-    if (destroyed || !live) return;
+    if (destroyed || !live || polling) return;
+    polling = true;
+    clearTimeout(pollTimer);
     try {
-      const d = await api.get(`/api/live/${live.id}/host?after=${after}`);
+      const sfu = !sfuCfg ? '' : sfuOn ? '&sfu=1' : sfuGaveUp ? '&sfu=0' : '';
+      const d = await api.get(`/api/live/${live.id}/host?after=${after}${sfu}`);
       for (const o of d.offers) takeOffer(o);
       for (const p of d.gone) dropPeer(p);
       for (const e of d.events) take(e);
       viewersEl.textContent = viewersLabel(d.viewers);
       statsEl.replaceChildren(h('span', null, icon('heart-fill', 'icon-xs'), short(d.likes)), h('span', null, icon('diamond', 'icon-xs'), short(d.diamonds)));
     } catch (err) {
-      if (err.code === 'LIVE_ENDED') return finish();
+      if (err.code === 'LIVE_ENDED') {
+        polling = false;
+        return finish();
+      }
+    } finally {
+      polling = false;
     }
     if (destroyed || !live) return;
     pollTimer = setTimeout(poll, rtUp ? 3000 : 1000);
   }
+  // Liaison à la diffusion établie : annoncée tout de suite (les spectateurs en profitent aussitôt)
+  const pollSoon = () => {
+    if (!polling && live) poll();
+  };
   startBtn.addEventListener('click', async () => {
     if (!stream && !(await openCamera())) return;
     startBtn.disabled = true;
@@ -580,6 +750,7 @@ async function hostView(ctx) {
       const r = await api.post('/api/live', { title: title.value.trim() });
       live = r.live;
       iceServers = r.iceServers;
+      sfuCfg = r.sfu || null;
       setup.remove();
       endBtn.hidden = false;
       hostTop.querySelector('.live-badge').hidden = false;
@@ -591,6 +762,7 @@ async function hostView(ctx) {
       toast('Tu es en LIVE !');
       listen();
       poll();
+      publishSfu();
     } catch (err) {
       startBtn.disabled = false;
       toast(err.message, 'error');
@@ -599,6 +771,7 @@ async function hostView(ctx) {
   async function finish({ silent = false } = {}) {
     clearTimeout(pollTimer);
     clearInterval(clockTimer);
+    stopSfu();
     rt?.close();
     rt = null;
     for (const pc of peers.values()) pc.close();
@@ -623,12 +796,24 @@ async function hostView(ctx) {
   });
   const endOnLeave = () => live && fetch(`/api/live/${live.id}/end`, { method: 'POST', headers: { 'x-vibz': '1' }, keepalive: true }).catch(() => {});
   addEventListener('pagehide', endOnLeave);
+  // Retour après plus de 25 s en arrière-plan (caméra arrêtée par le téléphone) : Cloudflare a
+  // oublié les pistes restées sans image, la diffusion est donc relancée
+  const onVisibility = () => {
+    if (document.hidden) hiddenAt = Date.now();
+    else if (live && sfuCfg && hiddenAt && Date.now() - hiddenAt > 25000) {
+      sfuTries = 0;
+      publishSfu();
+    }
+  };
+  document.addEventListener('visibilitychange', onVisibility);
   ctx.onCleanup(() => {
     destroyed = true;
     removeEventListener('pagehide', endOnLeave);
+    document.removeEventListener('visibilitychange', onVisibility);
     if (live) endOnLeave();
     clearTimeout(pollTimer);
     clearInterval(clockTimer);
+    stopSfu();
     rt?.close();
     for (const pc of peers.values()) pc.close();
     stream?.getTracks().forEach((t) => t.stop());
