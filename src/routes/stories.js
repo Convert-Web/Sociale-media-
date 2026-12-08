@@ -60,7 +60,7 @@ function storyRoutes(ctx) {
     id: row.id,
     media: row.media,
     video: row.video_id
-      ? { url: V.videoUrl(row.video_id, V.TYPES[row.v_mime] || 'mp4'), duration: row.v_duration || null, width: row.v_width || null, height: row.v_height || null, size: row.v_size || null }
+      ? { url: V.videoUrl(row.video_id, V.TYPES[row.v_mime] || 'mp4', row.v_storage), duration: row.v_duration || null, width: row.v_width || null, height: row.v_height || null, size: row.v_size || null }
       : null,
     caption: row.caption,
     createdAt: row.created_at,
@@ -84,7 +84,7 @@ function storyRoutes(ctx) {
     }
     const rows = await db.all(
       `SELECT s.id, s.user_id, s.media, s.caption, s.created_at, s.expires_at, s.video_id,
-              vid.mime AS v_mime, vid.duration AS v_duration, vid.width AS v_width, vid.height AS v_height, vid.size AS v_size,
+              vid.mime AS v_mime, vid.storage AS v_storage, vid.duration AS v_duration, vid.width AS v_width, vid.height AS v_height, vid.size AS v_size,
               u.username, u.display_name, u.avatar, u.verified_at,
               sv.viewed_at AS viewed, sv.liked_at AS liked,
               (SELECT COUNT(*) FROM story_views x WHERE x.story_id = s.id) AS views,
@@ -130,7 +130,7 @@ function storyRoutes(ctx) {
       story: serialize(
         {
           id: lastInsertRowid, user_id: req.user.id, media, caption, created_at: now, expires_at: now + DAY, video_id: video ? video.id : null,
-          v_mime: video?.mime, v_duration: video?.duration, v_width: video?.width, v_height: video?.height, v_size: video?.size, views: 0, likes: 0,
+          v_mime: video?.mime, v_storage: video?.storage, v_duration: video?.duration, v_width: video?.width, v_height: video?.height, v_size: video?.size, views: 0, likes: 0,
         },
         req.user.id,
       ),

@@ -120,6 +120,18 @@ const config = {
   // Sans connexion permanente (Vercel) : évènements instantanés par Ably (offre gratuite) si une clé
   // d'API est réglée (ABLY_API_KEY) ; sans clé, relecture régulière
   ably: { key: (env.ABLY_API_KEY || '').trim() },
+  // Cloudflare R2 : vidéos envoyées et lues directement depuis R2 (10 Go gratuits). Sans ces
+  // réglages, elles restent dans la base. Plafond par défaut 9,5 Go et 900 000 opérations
+  // d'écriture par mois (gratuit : 10 Go et 1 million) : au-delà, les vidéos repartent dans la base.
+  r2: {
+    accountId: (env.R2_ACCOUNT_ID || '').trim(),
+    accessKeyId: (env.R2_ACCESS_KEY_ID || '').trim(),
+    secretAccessKey: (env.R2_SECRET_ACCESS_KEY || '').trim(),
+    bucket: (env.R2_BUCKET || '').trim(),
+    endpoint: (env.R2_ENDPOINT || '').trim().replace(/\/$/, ''),
+    maxBytes: Math.round(Math.max(0.1, Number(env.R2_MAX_GB) || 9.5) * 1e9),
+    maxOpsA: Math.max(1000, Number(env.R2_MAX_WRITES) || 900000),
+  },
   // LIVE : serveurs ICE et nombre de spectateurs par LIVE (chaque spectateur reçoit l'image directement)
   ice: iceServers(),
   liveMaxViewers: Math.max(1, Number(env.LIVE_MAX_VIEWERS) || 25),

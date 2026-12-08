@@ -606,6 +606,16 @@ CREATE TABLE IF NOT EXISTS invite_rewards (
 );
 CREATE INDEX IF NOT EXISTS idx_invite_rewards ON invite_rewards(inviter_id, created_at);
 
+-- Vidéos rangées dans Cloudflare R2 à effacer (ou envois à abandonner) : gardées ici jusqu'à ce
+-- que R2 confirme, pour ne jamais laisser de fichier orphelin (place payante au-delà de 10 Go)
+CREATE TABLE IF NOT EXISTS r2_trash (
+  key         TEXT NOT NULL,
+  upload_id   TEXT NOT NULL DEFAULT '',
+  tries       INTEGER NOT NULL DEFAULT 0,
+  next_at     INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (key, upload_id)
+);
+
 -- Photos envoyées (stockées dans la base : les hébergeurs gratuits effacent leurs fichiers)
 CREATE TABLE IF NOT EXISTS media (
   id          TEXT PRIMARY KEY,
@@ -735,6 +745,10 @@ const COLUMNS = [
   // 1 : publication masquée en attendant la décision de l'administration (plusieurs signalements,
   // ou image repérée par le contrôle automatique) : seuls son auteur et l'administration la voient
   ['posts', 'held', 'INTEGER NOT NULL DEFAULT 0'],
+  // Vidéos : où elles sont rangées ('db' : morceaux dans la base ; 'r2' : Cloudflare R2), et envoi
+  // R2 en cours (identifiant de l'envoi en plusieurs parties, y compris pendant un déplacement)
+  ['videos', 'storage', "TEXT NOT NULL DEFAULT 'db'"],
+  ['videos', 'upload_id', 'TEXT'],
 ];
 
 // Compteurs des publications : chaque ajout ou retrait (J'aime, commentaire, favori, republication,
@@ -888,6 +902,7 @@ async function openDatabase({ url, authToken }) {
     CREATE INDEX IF NOT EXISTS idx_media_pending ON media(owner_id, created_at) WHERE pending = 1;
     CREATE INDEX IF NOT EXISTS idx_users_banned ON users(id) WHERE banned_at IS NOT NULL;
     CREATE INDEX IF NOT EXISTS idx_presence_seen ON presence(seen_at);
+    CREATE INDEX IF NOT EXISTS idx_videos_storage ON videos(storage, complete);
   `);
   await client.executeMultiple(COUNTERS);
   await countAll(client);

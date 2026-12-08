@@ -133,10 +133,10 @@ const POST_SELECT = `
   SELECT p.id, p.body, p.image, p.created_at, p.edited_at, p.user_id, p.flagged, p.video_id, p.sound_id, p.privacy,
          p.allow_comments, p.allow_duet, p.allow_stitch, p.allow_download, p.category, p.fx, p.bg, p.duet_of, p.stitch_of,
          p.pinned_at, p.pinned_comment_id, p.share_count, p.guest_views, p.held,
-         vid.mime AS v_mime, vid.width AS v_width, vid.height AS v_height, vid.duration AS v_duration, vid.size AS v_size,
+         vid.mime AS v_mime, vid.storage AS v_storage, vid.width AS v_width, vid.height AS v_height, vid.duration AS v_duration, vid.size AS v_size,
          u.username, u.display_name, u.avatar, u.verified_at, u.private_account,
          s.title AS s_title, s.post_id AS s_post_id, s.video_id AS s_video_id, s.cover AS s_cover, s.duration AS s_duration,
-         su.username AS s_username, su.display_name AS s_display_name, su.avatar AS s_avatar, sv.mime AS s_mime,
+         su.username AS s_username, su.display_name AS s_display_name, su.avatar AS s_avatar, sv.mime AS s_mime, sv.storage AS s_storage,
          ${SOUND_OPEN} AS s_open,
          dp.id AS d_id, du.username AS d_username, du.display_name AS d_display_name,
          p.journal_id, ji.title AS actu_title, ji.site_name AS actu_site, ji.kind AS actu_kind,
@@ -190,7 +190,7 @@ function serializePost(ctx, row, viewer) {
   const kind = postKind(row);
   const video = row.video_id
     ? {
-        url: V.videoUrl(row.video_id, V.TYPES[row.v_mime] || 'mp4'),
+        url: V.videoUrl(row.video_id, V.TYPES[row.v_mime] || 'mp4', row.v_storage),
         poster: row.image || null,
         width: row.v_width || null,
         height: row.v_height || null,
@@ -208,7 +208,7 @@ function serializePost(ctx, row, viewer) {
         author: { username: row.s_username, displayName: row.s_display_name, avatar: row.s_avatar || null },
         // L'aperçu et le fichier du son viennent de la vidéo d'origine : réservés à qui peut la reprendre
         cover: (row.s_open && row.s_cover) || row.s_avatar || null,
-        url: row.s_open && row.s_video_id && row.s_mime ? V.videoUrl(row.s_video_id, V.TYPES[row.s_mime] || 'mp4') : null,
+        url: row.s_open && row.s_video_id && row.s_mime ? V.videoUrl(row.s_video_id, V.TYPES[row.s_mime] || 'mp4', row.s_storage) : null,
         duration: row.s_duration || null,
       }
     : null;

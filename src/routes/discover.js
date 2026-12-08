@@ -46,7 +46,7 @@ function serializeSound(ctx, s) {
     title: s.title,
     author: s.username ? authorOf(s) : null,
     cover: (open && s.cover) || s.avatar || null,
-    url: open && s.video_id && s.mime ? V.videoUrl(s.video_id, V.TYPES[s.mime] || 'mp4') : null,
+    url: open && s.video_id && s.mime ? V.videoUrl(s.video_id, V.TYPES[s.mime] || 'mp4', s.v_storage) : null,
     duration: s.duration || null,
     postId: (open && s.post_id) || null,
     uses: s.uses || 0,
@@ -55,7 +55,7 @@ function serializeSound(ctx, s) {
 }
 
 const SOUND_SELECT = `
-  SELECT s.*, u.id AS user_id, u.username, u.display_name, u.avatar, u.verified_at, vd.mime,
+  SELECT s.*, u.id AS user_id, u.username, u.display_name, u.avatar, u.verified_at, vd.mime, vd.storage AS v_storage,
          (SELECT COUNT(*) FROM posts sp JOIN users su ON su.id = sp.user_id
           WHERE sp.sound_id = s.id AND sp.privacy = 'public' AND sp.held = 0 AND su.private_account = 0 AND su.banned_at IS NULL AND su.is_bot = 0) AS uses,
          EXISTS(SELECT 1 FROM sound_favorites sf WHERE sf.sound_id = s.id AND sf.user_id = v.id) AS favorite,

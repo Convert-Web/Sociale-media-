@@ -22,8 +22,8 @@ async function deletePostIn(t, postId) {
   if (!post) return media;
   if (post.image) media.push(post.image);
   // La vidéo (et son aperçu) disparaît avec la publication
-  const v = post.video_id && (await t.get('SELECT id, mime FROM videos WHERE id = ?', post.video_id));
-  if (v) media.push(require('./videos').videoUrl(v.id, require('./videos').TYPES[v.mime] || 'mp4'));
+  const v = post.video_id && (await t.get('SELECT id, mime, storage FROM videos WHERE id = ?', post.video_id));
+  if (v) media.push(require('./videos').videoUrl(v.id, require('./videos').TYPES[v.mime] || 'mp4', v.storage));
   const comments = 'SELECT id FROM comments WHERE post_id = ?';
   await t.run('DELETE FROM post_media WHERE post_id = ?', postId);
   await t.run('DELETE FROM post_tags WHERE post_id = ?', postId);

@@ -8,6 +8,7 @@ const Stripe = require('stripe');
 const { openDatabase } = require('./db');
 const { Hub } = require('./realtime');
 const { createAbly, AblyHub, ablyMiddleware, ABLY_HOST } = require('./ably');
+const { createR2 } = require('./r2');
 const { createMailer } = require('./mailer');
 const { createSmsSender } = require('./phone');
 const { loadUser, csrfGuard } = require('./auth');
@@ -32,8 +33,9 @@ function securityHeaders(config) {
     "style-src 'self' 'unsafe-inline'",
     "font-src 'self'",
     "script-src 'self'",
-    // Ably : évènements instantanés sur Vercel (voir src/ably.js ; même règle que vercel.json)
-    `connect-src 'self' ${ABLY_HOST}`,
+    // Ably : évènements instantanés sur Vercel (voir src/ably.js) ; R2 : vidéos envoyées et lues
+    // directement (voir src/r2.js). Même règle que vercel.json.
+    `connect-src 'self' ${ABLY_HOST} https://*.r2.cloudflarestorage.com`,
     "object-src 'none'",
     "base-uri 'self'",
     "form-action 'self'",
@@ -58,14 +60,16 @@ function securityHeaders(config) {
 }
 
 async function createApp(config, overrides = {}) {
-  // Ably (temps réel sur Vercel) : null sans clé ou avec un serveur classique
+  // Ably (temps réel sur Vercel) : null sans clé ou avec un serveur classique ; R2 : null sans réglages
   const ably = 'ably' in overrides ? overrides.ably : createAbly(config, { fetch: overrides.ablyFetch });
+  const r2 = 'r2' in overrides ? overrides.r2 : createR2(config, { fetch: overrides.r2Fetch });
   const hub = overrides.hub || new Hub();
   const ctx = {
     config,
     db: overrides.db || (await openDatabase(config.database)),
     hub: ably ? new AblyHub(hub, ably) : hub,
     ably,
+    r2, // Cloudflare R2 : null sans réglages (vidéos dans la base)
     mailer: overrides.mailer || createMailer(config),
     stripe: 'stripe' in overrides ? overrides.stripe : config.stripe.secretKey ? new Stripe(config.stripe.secretKey) : null,
     pushSender: overrides.pushSender,
@@ -154,8 +158,10 @@ async function createApp(config, overrides = {}) {
   const { sharedPage, previewHandler } = require('./share');
   app.get('/apercu/:kind/:file', previewHandler(ctx));
 
-  // Photos et vidéos envoyées (stockées dans la base)
-  app.use('/media/v', videoHandler(ctx));
+  // Photos et vidéos envoyées (stockées dans la base ; vidéos rangées dans R2 sous /media/r)
+  const videos = videoHandler(ctx);
+  app.use('/media/v', videos);
+  app.use('/media/r', videos);
   // Vidéos des messages privés : le compte connecté est lu ici aussi (accès réservé)
   app.use('/media/dm', loadUser(ctx), dmVideoHandler(ctx));
   app.use('/media', mediaHandler(ctx));

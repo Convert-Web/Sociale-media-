@@ -40,7 +40,8 @@ async function fromCache(request, key) {
 // rapide, morceaux suivants lus d'avance, et les octets ne repassent pas par le serveur (quota
 // gratuit préservé, même pour une vidéo lourde en qualité d'origine). Au moindre souci (vidéo
 // ancienne, morceau absent), la demande part telle quelle au serveur, qui sait aussi la servir.
-const VIDEO = /^\/media\/v\/([a-f0-9]{32})\.(mp4|webm)$/;
+// Vidéos rangées dans Cloudflare R2 (/media/r) : mêmes morceaux, lus directement dans R2 (plus bas).
+const VIDEO = /^\/media\/([vr])\/([a-f0-9]{32})\.(mp4|webm)$/;
 const MB = 1024 * 1024;
 
 // Morceaux des vidéos (1 Mo, jamais modifiés) : gardés sur le téléphone d'une visite à l'autre.
@@ -48,21 +49,98 @@ const MB = 1024 * 1024;
 // prochaine ouverture, même sans réseau. Environ 250 Mo au plus : les plus anciens partent
 // d'abord. Ce cache survit aux mises à jour de l'application (il n'a pas le même nom).
 const VIDEO_CACHE = 'videos-v1';
-const CHUNK = /^\/media\/v\/[a-f0-9]{32}\/\d{1,3}\.bin$/;
+const CHUNK = /^\/media\/([vr])\/([a-f0-9]{32})\/(\d{1,3})\.bin$/;
 const VIDEO_KEEP = 250;
 let videoPuts = 0;
+function keepChunk(cache, key, res) {
+  cache
+    .put(key, res)
+    .then(() => ++videoPuts % 20 === 0 && trimVideos(cache))
+    .catch(() => {}); // stockage plein : la vidéo se lit quand même
+}
 async function videoChunk(req) {
   const cache = await caches.open(VIDEO_CACHE);
   const hit = await cache.match(req);
   if (hit) return hit;
-  const res = await fetch(req);
-  if (res.ok && res.type === 'basic' && !res.redirected) {
-    cache
-      .put(req, res.clone())
-      .then(() => ++videoPuts % 20 === 0 && trimVideos(cache))
-      .catch(() => {}); // stockage plein : la vidéo se lit quand même
+  const m = CHUNK.exec(new URL(req.url).pathname);
+  if (m?.[1] === 'r') {
+    const direct = await fromR2(m[2], Number(m[3])).catch(() => null);
+    if (direct) return direct; // déjà gardé par fromR2
   }
+  const res = await fetch(req);
+  if (res.ok && res.type === 'basic' && !res.redirected) keepChunk(cache, req, res.clone());
   return res;
+}
+
+// Morceaux d'une vidéo rangée dans R2, lus directement dans R2 par l'adresse signée que donne le
+// serveur (/media/r/<id>.json, valable plusieurs heures). Ils arrivent par paquets (les deux
+// premiers ensemble, puis quatre par quatre) : moins de lectures comptées par R2, gratuites jusqu'à
+// 10 millions par mois. En cas d'échec (réglage CORS du compartiment absent…), les morceaux passent
+// par le serveur pendant 10 minutes, et l'administration en est prévenue une fois.
+const remote = new Map(); // id → promesse { url, exp, size }
+let remoteOff = 0;
+let remoteReported = false;
+function remoteInfo(id, reload) {
+  let p = remote.get(id);
+  if (!p || reload) {
+    p = fetch(`/media/r/${id}.json`, { cache: reload ? 'reload' : 'default' }).then((r) =>
+      r.ok ? r.json() : Promise.reject(new Error(`adresse R2 indisponible (${r.status})`)),
+    );
+    remote.set(id, p);
+    p.catch(() => remote.get(id) === p && remote.delete(id));
+    while (remote.size > 64) remote.delete(remote.keys().next().value);
+  }
+  return p;
+}
+const packOf = (i) => (i < 2 ? [0, 2] : [2 + Math.floor((i - 2) / 4) * 4, 4]); // [premier morceau, nombre]
+const packs = new Map(); // « id:premier » → promesse des morceaux du paquet
+async function fromR2(id, i) {
+  if (remoteOff > Date.now()) return null;
+  const [first, n] = packOf(i);
+  const key = `${id}:${first}`;
+  let p = packs.get(key);
+  if (!p) {
+    p = loadPack(id, first, n).finally(() => packs.delete(key));
+    packs.set(key, p);
+  }
+  return (await p)[i - first]?.clone() || null;
+}
+async function loadPack(id, first, n) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      let info = await remoteInfo(id, attempt > 0);
+      if (info.exp - Date.now() < 10 * 60 * 1000) info = await remoteInfo(id, true);
+      const start = first * MB;
+      if (start >= info.size) return [];
+      const end = Math.min(info.size, (first + n) * MB) - 1;
+      const res = await fetch(info.url, { headers: { range: `bytes=${start}-${end}` }, credentials: 'omit', cache: 'no-store' });
+      if (res.status !== 206 && res.status !== 200) throw new Error(`R2 ${res.status}`);
+      let buf = await res.arrayBuffer();
+      if (res.status === 200) buf = buf.slice(start, end + 1);
+      if (buf.byteLength !== end - start + 1) throw new Error('R2 : réponse incomplète');
+      const cache = await caches.open(VIDEO_CACHE);
+      const headers = { 'Content-Type': 'application/octet-stream', 'X-Video-Size': String(info.size) };
+      const out = [];
+      for (let k = 0; k * MB < buf.byteLength; k++) {
+        const body = buf.slice(k * MB, Math.min(buf.byteLength, (k + 1) * MB));
+        out.push(new Response(body, { headers }));
+        keepChunk(cache, `/media/r/${id}/${first + k}.bin`, new Response(body, { headers }));
+      }
+      return out;
+    } catch (err) {
+      if (attempt < 1) continue; // adresse peut-être périmée : redemandée une fois
+      remoteOff = Date.now() + 10 * 60 * 1000;
+      if (!remoteReported) {
+        remoteReported = true;
+        fetch('/api/client-errors', {
+          method: 'POST',
+          headers: { 'x-vibz': '1', 'content-type': 'application/json' },
+          body: JSON.stringify({ message: 'Vidéo : lecture directe dans R2 impossible (réglage CORS du compartiment ?)', stack: String(err?.message || err).slice(0, 300), path: '/sw' }),
+        }).catch(() => {});
+      }
+      throw err;
+    }
+  }
 }
 async function trimVideos(cache) {
   const keys = await cache.keys(); // dans l'ordre d'arrivée
@@ -72,13 +150,13 @@ const AHEAD = 3; // morceaux lus d'avance
 const videoParts = new Map(); // « id:i » → promesse { buf, total } ; les 16 plus récents gardés
 const videoReady = new Set(); // morceaux déjà arrivés
 
-function videoPart(id, i) {
+function videoPart(kind, id, i) {
   const key = `${id}:${i}`;
   let p = videoParts.get(key);
   if (p) {
     videoParts.delete(key);
   } else {
-    p = videoChunk(new Request(`/media/v/${id}/${i}.bin`)).then(async (res) => {
+    p = videoChunk(new Request(`/media/${kind}/${id}/${i}.bin`)).then(async (res) => {
       const total = Number(res.headers.get('x-video-size'));
       if (!res.ok || !(total > 0)) throw new Error('morceau indisponible');
       const part = { buf: await res.arrayBuffer(), total };
@@ -96,13 +174,13 @@ function videoPart(id, i) {
   return p;
 }
 
-async function videoRange(req, id, ext) {
+async function videoRange(req, kind, id, ext) {
   try {
     const m = /^bytes=(\d+)-(\d*)$/.exec(req.headers.get('range') || '');
     if (!m) return await fetch(req);
     const start = Number(m[1]);
     const first = Math.floor(start / MB);
-    const head = await videoPart(id, first);
+    const head = await videoPart(kind, id, first);
     const total = head.total;
     if (start >= total) return new Response(null, { status: 416, headers: { 'Content-Range': `bytes */${total}` } });
     // Le morceau demandé, et le suivant s'il est déjà là (2 Mo au plus) : la réponse part sans
@@ -111,9 +189,9 @@ async function videoRange(req, id, ext) {
     const end = Math.min(total - 1, m[2] === '' ? Infinity : Number(m[2]), (first + more) * MB - 1);
     const last = Math.floor(end / MB);
     const rest = [];
-    for (let i = first + 1; i <= last; i++) rest.push(videoPart(id, i));
+    for (let i = first + 1; i <= last; i++) rest.push(videoPart(kind, id, i));
     const count = Math.ceil(total / MB);
-    for (let i = last + 1; i <= Math.min(count - 1, last + AHEAD); i++) videoPart(id, i).catch(() => {});
+    for (let i = last + 1; i <= Math.min(count - 1, last + AHEAD); i++) videoPart(kind, id, i).catch(() => {});
     const bufs = [head.buf, ...(await Promise.all(rest)).map((r) => r.buf)];
     const body = new Blob(bufs).slice(start - first * MB, end - first * MB + 1);
     return new Response(body, {
@@ -148,7 +226,7 @@ self.addEventListener('fetch', (event) => {
   const video = VIDEO.exec(url.pathname);
   if (video) {
     // « ?direct=1 » : lecture par le serveur (choisie par l'application si ce téléphone coince ici)
-    if (!url.search && req.headers.has('range')) event.respondWith(videoRange(req, video[1], video[2]));
+    if (!url.search && req.headers.has('range')) event.respondWith(videoRange(req, video[1], video[2], video[3]));
     return;
   }
   if (req.mode === 'navigate') {

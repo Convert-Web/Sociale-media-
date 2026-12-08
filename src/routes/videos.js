@@ -1,5 +1,7 @@
 'use strict';
 // Envoi d'une vidéo en plusieurs morceaux : ouverture, morceaux de 1 Mo, finalisation.
+// Avec Cloudflare R2 (src/r2.js) : le téléphone envoie lui-même les parties (8 Mo) à R2 par des
+// adresses signées ici ; le serveur ouvre l'envoi, puis vérifie et assemble la vidéo à la fin.
 const express = require('express');
 const { requireAuth } = require('../auth');
 const { fail } = require('../http');
@@ -41,8 +43,8 @@ module.exports = function videoRoutes(ctx) {
     for (const v of old) await V.removeVideo(ctx, v.id);
   }
 
-  // Limites par compte, puis espace total
-  async function refuseIfNoRoom(user, size) {
+  // Limites par compte, puis espace total (celui de la base ; la place dans R2 est vue à part)
+  async function refuseIfNoRoom(user, size, storage = 'db') {
     if (!user.is_admin) {
       const { n, open } = await db.get(
         'SELECT COUNT(*) AS n, COALESCE(SUM(CASE WHEN complete = 0 THEN 1 ELSE 0 END), 0) AS open FROM videos WHERE owner_id = ? AND (created_at > ? OR complete = 0)',
@@ -51,14 +53,14 @@ module.exports = function videoRoutes(ctx) {
       if (n >= V.PER_DAY) fail(429, 'Tu as envoyé beaucoup de vidéos aujourd’hui. Réessaie demain.');
       if (open >= V.MAX_OPEN || (await pendingBytes(user.id)) + size > pendingLimit()) tooManyPending();
     }
-    if ((await V.storageUsed(ctx)) + size > config.videoStorageBytes) await storageFull();
+    if (storage === 'db' && (await V.storageUsed(ctx)) + size > config.videoStorageBytes) await storageFull();
   }
 
   // Envoi pendant la préparation : la place réservée grandit avec les morceaux réellement reçus
   async function reserve(user, v, need) {
     const { changes } = await db.run(
       `UPDATE videos SET size = ? WHERE id = ? AND complete = 0 AND size < ?
-         AND (SELECT COALESCE(SUM(x.size), 0) FROM videos x WHERE x.id != ?) + ? <= ?
+         AND (SELECT COALESCE(SUM(x.size), 0) FROM videos x WHERE x.id != ? AND x.storage = 'db') + ? <= ?
          AND (? = 1 OR (SELECT COALESCE(SUM(y.size), 0) FROM videos y WHERE y.owner_id = ? AND y.id != ? AND ${V.unused('y')}) + ? <= ?)`,
       need, v.id, need, v.id, need, config.videoStorageBytes, user.is_admin ? 1 : 0, user.id, v.id, need, pendingLimit(),
     );
@@ -89,24 +91,45 @@ module.exports = function videoRoutes(ctx) {
     if (duration > config.videoMaxSeconds + 1) fail(400, `Vidéo trop longue : ${Math.round(config.videoMaxSeconds / 60)} min au maximum.`);
     await V.cleanup(ctx);
     await releaseAbandoned(req.user, size);
-    await refuseIfNoRoom(req.user, size);
-    const poster = req.file ? await saveImage(ctx, req.file) : null;
+    // Envoi direct vers Cloudflare R2 : téléphone qui sait le faire, R2 réglé, joignable et pas
+    // plein. Sinon (ou si R2 ne répond pas), la vidéo est rangée dans la base, comme avant.
+    let direct = !streaming && ['1', 'true'].includes(String(b.direct)) && (await V.r2Room(ctx, size));
+    await refuseIfNoRoom(req.user, size, direct ? 'r2' : 'db');
     const id = V.newId();
+    const key = V.r2Key(id, mime);
+    let uploadId = null;
+    if (direct) {
+      try {
+        uploadId = await ctx.r2.createUpload(key, V.contentType(mime));
+        V.countR2(ctx, 1);
+      } catch {
+        direct = false;
+        await refuseIfNoRoom(req.user, size, 'db');
+      }
+    }
+    let poster = null;
+    try {
+      if (req.file) poster = await saveImage(ctx, req.file);
+    } catch (err) {
+      if (uploadId) await V.trashR2(ctx, key, uploadId);
+      throw err;
+    }
     // En envoi pendant la préparation : 0 morceau annoncé (taille fixée à la finalisation) ;
     // la taille notée d'ici là est la place réservée, comptée dans l'espace occupé
-    const chunks = streaming ? 0 : Math.ceil(size / V.CHUNK);
+    const chunkSize = direct ? ctx.r2.PART : V.CHUNK;
+    const chunks = streaming ? 0 : Math.ceil(size / chunkSize);
     // Limites vérifiées dans la même requête que l'enregistrement : des ouvertures envoyées toutes
     // en même temps ne passent pas à travers
     const { changes } = await db.run(
-      `INSERT INTO videos (id, owner_id, mime, size, duration, width, height, poster, chunks, complete, created_at)
-       SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?
-       WHERE (SELECT COALESCE(SUM(size), 0) FROM videos) + ? <= ?
+      `INSERT INTO videos (id, owner_id, mime, size, duration, width, height, poster, chunks, complete, created_at, storage, upload_id)
+       SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?
+       WHERE (SELECT COALESCE(SUM(size), 0) FROM videos WHERE ${direct ? V.IN_R2 : V.IN_DB}) + ? <= ?
          AND (? = 1 OR (
            (SELECT COUNT(*) FROM videos WHERE owner_id = ? AND created_at > ?) < ?
            AND (SELECT COUNT(*) FROM videos WHERE owner_id = ? AND complete = 0) < ?
            AND (SELECT COALESCE(SUM(y.size), 0) FROM videos y WHERE y.owner_id = ? AND ${V.unused('y')}) + ? <= ?))`,
-      id, req.user.id, mime, size, duration, width, height, poster, chunks, Date.now(),
-      size, config.videoStorageBytes,
+      id, req.user.id, mime, size, duration, width, height, poster, chunks, Date.now(), direct ? 'r2' : 'db', uploadId,
+      size, direct ? ctx.r2.maxBytes : config.videoStorageBytes,
       req.user.is_admin ? 1 : 0,
       req.user.id, Date.now() - 24 * 3600 * 1000, V.PER_DAY,
       req.user.id, V.MAX_OPEN,
@@ -114,17 +137,75 @@ module.exports = function videoRoutes(ctx) {
     );
     if (!changes) {
       if (poster) await deleteUploads(ctx, [poster]);
-      await refuseIfNoRoom(req.user, size);
+      if (uploadId) await V.trashR2(ctx, key, uploadId);
+      await refuseIfNoRoom(req.user, size, direct ? 'r2' : 'db');
+      if (direct) fail(503, 'Envoi momentanément impossible. Réessaie dans un instant.'); // R2 rempli entre-temps
       tooManyPending();
     }
-    res.status(201).json({ id, chunkSize: V.CHUNK, chunks });
+    // Envoi direct : une adresse signée par partie (valable 3 h ; renouvelée par GET …/urls)
+    res.status(201).json(direct ? { id, chunkSize, chunks, direct: true, urls: ctx.r2.partUrls(key, uploadId, chunks) } : { id, chunkSize, chunks });
   });
+
+  // Envoi direct repris : adresses renouvelées, et parties déjà reçues par R2 (0, 1, 2…)
+  const r2Unavailable = () => fail(503, 'Envoi momentanément impossible. Réessaie dans un instant.');
+  const partSize = (v, n) => (n < v.chunks ? ctx.r2.PART : v.size - (v.chunks - 1) * ctx.r2.PART);
+  r.get('/videos/:id/urls', async (req, res) => {
+    const v = await db.get("SELECT id, mime, size, chunks, upload_id FROM videos WHERE id = ? AND owner_id = ? AND complete = 0 AND storage = 'r2'", String(req.params.id), req.user.id);
+    if (!v?.upload_id || !ctx.r2) fail(404, 'Envoi introuvable.');
+    const key = V.r2Key(v.id, v.mime);
+    let parts;
+    try {
+      parts = await ctx.r2.listParts(key, v.upload_id);
+      V.countR2(ctx, 1);
+    } catch (err) {
+      if (err.status === 404) fail(404, 'Envoi introuvable.');
+      r2Unavailable();
+    }
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({
+      urls: ctx.r2.partUrls(key, v.upload_id, v.chunks),
+      have: parts.filter((p) => p.n <= v.chunks && p.size === partSize(v, p.n)).map((p) => p.n - 1),
+    });
+  });
+
+  // Fin d'un envoi direct : toutes les parties sont dans R2 (bonnes tailles), la vidéo y est
+  // assemblée, et son début est vérifié (une vraie vidéo, pas un autre fichier)
+  async function completeR2(v) {
+    const { r2 } = ctx;
+    if (!r2) r2Unavailable();
+    const key = V.r2Key(v.id, v.mime);
+    let parts = null;
+    try {
+      parts = await r2.listParts(key, v.upload_id);
+      V.countR2(ctx, 1);
+    } catch (err) {
+      if (err.status !== 404) r2Unavailable();
+      // Envoi déjà assemblé (réponse perdue en route) : la vidéo entière est-elle là ?
+      const size = await r2.headObject(key).catch(r2Unavailable);
+      V.countR2(ctx, 0, 1);
+      if (size !== v.size) fail(404, 'Envoi introuvable.');
+    }
+    if (parts) {
+      const byN = new Map(parts.map((p) => [p.n, p]));
+      const all = Array.from({ length: v.chunks }, (_, i) => byN.get(i + 1)).filter((p) => p && p.size === partSize(v, p.n));
+      if (all.length !== v.chunks) fail(409, 'Envoi incomplet : la vidéo n’a pas été entièrement reçue.');
+      await r2.completeUpload(key, v.upload_id, all).catch(r2Unavailable);
+      V.countR2(ctx, 1 + v.chunks);
+    }
+    const head = await r2.getRange(key, 0, Math.min(v.size, 64 * 1024) - 1).catch(r2Unavailable);
+    V.countR2(ctx, 0, 1);
+    if (!V.looksLikeVideo(head)) {
+      await V.removeVideo(ctx, v.id);
+      fail(400, 'Ce fichier n’est pas une vidéo lisible.');
+    }
+    await db.run('UPDATE videos SET complete = 1, upload_id = NULL WHERE id = ?', v.id);
+  }
 
   // 2. Morceaux (corps binaire brut, 1 Mo chacun)
   r.put('/videos/:id/chunks/:idx', express.raw({ type: () => true, limit: V.CHUNK + 1024 }), async (req, res) => {
     const idx = Number(req.params.idx);
     const v = await db.get('SELECT * FROM videos WHERE id = ? AND owner_id = ?', String(req.params.id), req.user.id);
-    if (!v || v.complete) fail(404, 'Envoi introuvable.');
+    if (!v || v.complete || v.storage !== 'db') fail(404, 'Envoi introuvable.');
     const streaming = v.chunks === 0;
     const last = streaming ? Math.ceil(V.maxBytes(ctx) / V.CHUNK) : v.chunks;
     if (!Number.isInteger(idx) || idx < 0 || idx >= last) fail(400, 'Morceau invalide.');
@@ -151,7 +232,9 @@ module.exports = function videoRoutes(ctx) {
   r.post('/videos/:id/complete', async (req, res) => {
     const v = await db.get('SELECT * FROM videos WHERE id = ? AND owner_id = ?', String(req.params.id), req.user.id);
     if (!v) fail(404, 'Envoi introuvable.');
-    if (v.chunks === 0) {
+    if (v.storage === 'r2') {
+      if (!v.complete) await completeR2(v);
+    } else if (v.chunks === 0) {
       // Envoi pendant la préparation : la taille finale arrive maintenant, tout est vérifié
       const size = Number(req.body?.size);
       if (!Number.isSafeInteger(size) || size < 1000) fail(400, 'Vidéo invalide.');
@@ -178,7 +261,7 @@ module.exports = function videoRoutes(ctx) {
     // Fiche technique envoyée par le téléphone (méthode, format d'origine, contrôle) : diagnostic
     const meta = req.body?.meta && typeof req.body.meta === 'object' ? JSON.stringify(req.body.meta).slice(0, 3000) : null;
     if (meta) await db.run('UPDATE videos SET meta = ? WHERE id = ?', meta, v.id);
-    res.json({ video: { id: v.id, url: V.videoUrl(v.id, V.TYPES[v.mime]), poster: v.poster, width: v.width, height: v.height, duration: v.duration, size: v.size } });
+    res.json({ video: { id: v.id, url: V.videoUrl(v.id, V.TYPES[v.mime], v.storage), poster: v.poster, width: v.width, height: v.height, duration: v.duration, size: v.size } });
   });
 
   // Annuler un envoi (avant publication ou envoi en message)
