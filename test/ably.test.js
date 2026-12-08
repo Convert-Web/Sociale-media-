@@ -72,7 +72,7 @@ test('Ably : jeton par compte, évènements publiés avant la fin de la réponse
     const guest = client(srv.base);
     assert.equal((await guest.get('/api/session')).data.config.push, true);
     assert.equal((await guest.get('/api/realtime/token')).status, 401);
-    await signup(srv.base, 'ably_admin');
+    const admin = await signup(srv.base, 'ably_admin'); // premier compte : administrateur
     const lea = await signup(srv.base, 'lea_ably');
     const max = await signup(srv.base, 'max_ably');
 
@@ -104,6 +104,11 @@ test('Ably : jeton par compte, évènements publiés avant la fin de la réponse
     assert.ok(counters.messages >= 1);
     // Une seule requête à Ably pour toute la réponse
     assert.equal(fake.calls.length, 1);
+    // Administration : Ably actif, messages comptés
+    const on = (await admin.get('/api/admin/overview')).data.ably;
+    assert.equal(on.ready, true);
+    assert.equal(on.lastError, null);
+    assert.ok(on.sent >= 2);
 
     // Ably refuse les envois (clé révoquée) : plus de jeton, l'application revient à la relecture
     fake.status = 401;
@@ -112,6 +117,9 @@ test('Ably : jeton par compte, évènements publiés avant la fin de la réponse
     assert.equal(refused.status, 404);
     assert.equal(refused.data.code, 'NO_PUSH');
     assert.equal((await lea.get('/api/counters')).data.push, false);
+    const off = (await admin.get('/api/admin/overview')).data.ably;
+    assert.equal(off.ready, false);
+    assert.equal(off.lastError.status, 401);
   } finally {
     await srv.close();
   }
@@ -175,6 +183,7 @@ test('Ably : sans clé, rien ne change (relecture régulière)', async () => {
     assert.equal(t.status, 404);
     assert.equal(t.data.code, 'NO_PUSH');
     assert.equal((await c.get('/api/counters')).data.push, undefined);
+    assert.equal((await c.get('/api/admin/overview')).data.ably, null); // premier compte : administrateur
   } finally {
     await srv.close();
   }

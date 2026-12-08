@@ -5341,6 +5341,13 @@ button.stat:active {
   color: var(--muted);
   font-size: 12.5px;
 }
+/* Ligne au texte long : son bouton passe dessous, aligné à gauche */
+.tx.tx-stack {
+  flex-wrap: wrap;
+}
+.tx.tx-stack .tx-text {
+  flex-basis: 100%;
+}
 .tx .pos {
   color: var(--ok);
 }
