@@ -3,7 +3,7 @@ const express = require('express');
 const { requireAuth } = require('../auth');
 const { fail, text, intParam, flag } = require('../http');
 const { throttle } = require('../antispam');
-const { moderate, autoReport } = require('../contentFilter');
+const { moderate, autoReport, imageReport } = require('../contentFilter');
 const { single, saveImage, deleteUpload, deleteUploads } = require('../uploads');
 const { getPost, notify, retractNotification, notifyMentions, isBlocked, VIEWER, VISIBLE_OR_ADMIN, SOUND_OPEN } = require('../social');
 const { deletePost } = require('../accounts');
@@ -145,6 +145,8 @@ module.exports = function postRoutes(ctx) {
     const category = CATEGORY_IDS.has(b.category) ? b.category : null;
     const fx = cleanFx(b.fx);
     const flagged = moderate(body, ...(fx?.overlays || []).filter((o) => o.kind === 'text').map((o) => o.text));
+    // Photo ou vidéo repérée par le contrôle automatique du téléphone : publiée masquée
+    const review = b.review === true && Boolean(video || images.length);
 
     // Son : un son existant (« Utiliser ce son ») ou le son original de la vidéo
     let soundId = null;
@@ -192,11 +194,11 @@ module.exports = function postRoutes(ctx) {
     const postId = await db.transaction(async (t) => {
       const { lastInsertRowid: id } = await t.run(
         `INSERT INTO posts (user_id, body, image, video_id, created_at, flagged, privacy, allow_comments, allow_duet, allow_stitch, allow_download,
-                            category, fx, bg, duet_of, stitch_of, sound_id, journal_id, subject_id)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                            category, fx, bg, duet_of, stitch_of, sound_id, journal_id, subject_id, held)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         req.user.id, body, video ? cover : images[0] || null, video?.id || null, now, flagged, privacy,
         flag(b.allowComments) ? 1 : 0, flag(b.allowDuet) ? 1 : 0, flag(b.allowStitch) ? 1 : 0, flag(b.allowDownload) ? 1 : 0,
-        category, fx ? JSON.stringify(fx) : null, bg, duetOf, stitchOf, soundId, journalId, subjectId,
+        category, fx ? JSON.stringify(fx) : null, bg, duetOf, stitchOf, soundId, journalId, subjectId, review ? 1 : 0,
       );
       for (let i = 1; i < images.length; i++) await t.run('INSERT INTO post_media (post_id, url, position) VALUES (?, ?, ?)', id, images[i], i);
       for (const tag of extractTags(body)) await t.run('INSERT OR IGNORE INTO post_tags (post_id, tag) VALUES (?, ?)', id, tag);
@@ -212,7 +214,9 @@ module.exports = function postRoutes(ctx) {
       return id;
     });
     await autoReport(ctx, 'post', postId, flagged);
-    if (privacy !== 'private') {
+    if (review) await imageReport(ctx, postId);
+    // Publication masquée : personne n'est prévenu d'un contenu qu'il ne pourrait pas voir
+    if (privacy !== 'private' && !review) {
       await notifyMentions(ctx, body, req.user.id, { postId });
       const src = duetOf || stitchOf;
       if (src) {

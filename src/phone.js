@@ -140,4 +140,4 @@ async function checkCode(ctx, phone, input) {
 
 const dropCode = async (ctx, hash) => ctx.db.run('DELETE FROM phone_codes WHERE phone_hash = ?', hash);
 
-module.exports = { INVALID, normalizePhone, hashPhone, createSmsSender, sendCode, checkCode, dropCode };
+module.exports = { INVALID, normalizePhone, hashPhone, createSmsSender, sendCode, checkCode, dropCode, hmac };

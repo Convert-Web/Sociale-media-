@@ -205,7 +205,7 @@ async function describe(ctx, kind, key) {
     // Seulement un hashtag qui existe (jamais un texte inventé dans l'adresse)
     const row = await db.get(
       `SELECT MIN(t.tag) AS tag, COUNT(*) AS n FROM post_tags t JOIN posts p ON p.id = t.post_id JOIN users u ON u.id = p.user_id
-       WHERE t.tag = ? AND p.privacy = 'public' AND u.banned_at IS NULL AND u.is_bot = 0 AND u.private_account = 0`,
+       WHERE t.tag = ? AND p.privacy = 'public' AND p.held = 0 AND u.banned_at IS NULL AND u.is_bot = 0 AND u.private_account = 0`,
       wanted,
     );
     if (!row?.n) return null;
@@ -224,7 +224,7 @@ async function describe(ctx, kind, key) {
     if (!s) return null;
     const { n } = await db.get(
       `SELECT COUNT(*) AS n FROM posts p JOIN users u ON u.id = p.user_id
-       WHERE p.sound_id = ? AND p.privacy = 'public' AND u.banned_at IS NULL AND u.is_bot = 0 AND u.private_account = 0`,
+       WHERE p.sound_id = ? AND p.privacy = 'public' AND p.held = 0 AND u.banned_at IS NULL AND u.is_bot = 0 AND u.private_account = 0`,
       s.id,
     );
     if (!n) return null; // aucune publication publique ne l'utilise : rien à montrer

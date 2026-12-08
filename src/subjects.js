@@ -264,7 +264,7 @@ async function settle(ctx, now = Date.now()) {
               (SELECT COUNT(*) FROM likes l WHERE l.post_id = p.id AND l.user_id != p.user_id) AS likes,
               (SELECT COALESCE(SUM(vv.plays), 0) FROM video_views vv WHERE vv.post_id = p.id) + p.guest_views AS views
        FROM posts p JOIN users u ON u.id = p.user_id
-       WHERE p.subject_id = ? AND p.privacy = 'public' AND p.flagged IS NULL
+       WHERE p.subject_id = ? AND p.privacy = 'public' AND p.flagged IS NULL AND p.held = 0
          AND u.banned_at IS NULL AND u.is_bot = 0 AND u.private_account = 0
        ORDER BY likes DESC, views DESC, p.id ASC LIMIT 1`,
       s.id,

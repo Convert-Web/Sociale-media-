@@ -6,6 +6,7 @@ const { deletePost, deleteUser, deleteComment } = require('../accounts');
 const { deleteUploads } = require('../uploads');
 const V = require('../videos');
 const G = require('../groups');
+const { tellAdmins } = require('../contentFilter');
 
 const REASONS = {
   spam: 'Spam ou arnaque',
@@ -17,9 +18,12 @@ const REASONS = {
   fake: 'Faux compte ou usurpation',
   ip: 'Atteinte à la propriété intellectuelle',
   other: 'Autre',
-  // Signalements du filtre automatique (reporter_id = 0)
+  // Signalements automatiques (reporter_id = 0) : filtre des mots, contrôle des images
   auto: 'Filtre automatique',
+  nsfw: 'Image repérée par le contrôle automatique',
 };
+// Motifs réservés aux signalements automatiques
+const AUTOMATIC = new Set(['auto', 'nsfw']);
 const TYPES = ['post', 'user', 'comment', 'message', 'groupmsg', 'live'];
 
 module.exports = function moderationRoutes(ctx) {
@@ -47,7 +51,7 @@ module.exports = function moderationRoutes(ctx) {
     const type = req.body?.type;
     const id = intParam(req.body?.id);
     if (!TYPES.includes(type) || !id) fail(400, 'Signalement invalide.');
-    if (!REASONS[req.body?.reason] || req.body.reason === 'auto') fail(400, 'Choisis un motif.');
+    if (!REASONS[req.body?.reason] || AUTOMATIC.has(req.body.reason)) fail(400, 'Choisis un motif.');
     if (!(await targetExists(type, id, req.user))) fail(404, 'Contenu introuvable.');
     if (type === 'user' && id === req.user.id) fail(400, 'Tu ne peux pas te signaler toi-même.');
     const details = text(req.body?.details, { field: 'Précisions', max: 500 });
@@ -61,9 +65,44 @@ module.exports = function moderationRoutes(ctx) {
         'INSERT INTO reports (reporter_id, target_type, target_id, reason, created_at) VALUES (?, ?, ?, ?, ?)',
         req.user.id, type, id, reason, Date.now(),
       );
+      await holdIfReported(type, id);
     }
     res.status(201).json({ ok: true });
   });
+
+  // Assez de personnes différentes ont signalé ce contenu : il est masqué en attendant la décision
+  // de l'administration (publication visible de son auteur seul ; commentaire replié derrière un
+  // avertissement). Celles dont un signalement sur ce contenu a déjà été classé ne comptent plus :
+  // un contenu examiné ne peut pas être masqué de nouveau par les mêmes personnes.
+  async function holdIfReported(type, id) {
+    const needed = ctx.config.reportsToHide;
+    if (!needed || (type !== 'post' && type !== 'comment')) return;
+    const { n } = await db.get(
+      `SELECT COUNT(DISTINCT r.reporter_id) AS n FROM reports r
+       WHERE r.target_type = ? AND r.target_id = ? AND r.resolved_at IS NULL AND r.reporter_id != 0
+         AND NOT EXISTS (SELECT 1 FROM reports d WHERE d.target_type = r.target_type AND d.target_id = r.target_id
+                         AND d.reporter_id = r.reporter_id AND d.resolved_at IS NOT NULL)`,
+      type, id,
+    );
+    if (n < needed) return;
+    const { changes } = type === 'post'
+      ? await db.run('UPDATE posts SET held = 1 WHERE id = ? AND held = 0', id)
+      : await db.run(
+          "UPDATE comments SET flagged = CASE WHEN flagged IS NULL OR flagged = '' THEN 'signale' ELSE flagged || ',signale' END WHERE id = ? AND (flagged IS NULL OR ',' || flagged || ',' NOT LIKE '%,signale,%')",
+          id,
+        );
+    if (changes) await tellAdmins(ctx, type === 'post' ? 'Publication masquée' : 'Commentaire masqué', `Signalé par ${n} personnes — à examiner dans l’administration.`);
+  }
+
+  // Signalements classés : la publication réapparaît, le commentaire perd son avertissement
+  async function release(type, id) {
+    if (type === 'post') await db.run('UPDATE posts SET held = 0 WHERE id = ? AND held = 1', id);
+    if (type === 'comment') {
+      const c = await db.get('SELECT flagged FROM comments WHERE id = ?', id);
+      const rest = String(c?.flagged || '').split(',').filter((x) => x && x !== 'signale');
+      if (c?.flagged && rest.length !== c.flagged.split(',').length) await db.run('UPDATE comments SET flagged = ? WHERE id = ?', rest.join(',') || null, id);
+    }
+  }
 
   // File des signalements ouverts, avec un aperçu du contenu visé
   r.get('/admin/reports', requireAdmin, async (_req, res) => {
@@ -90,14 +129,14 @@ module.exports = function moderationRoutes(ctx) {
     for (const row of [...byTarget.values()].slice(0, 100)) {
       let target = null;
       if (row.target_type === 'post') {
-        const p = await db.get('SELECT p.id, p.body, p.image, u.username, u.display_name FROM posts p JOIN users u ON u.id = p.user_id WHERE p.id = ?', row.target_id);
-        if (p) target = { id: p.id, text: p.body, image: p.image, author: p.username, authorName: p.display_name, link: `/@${p.username}/video/${p.id}` };
+        const p = await db.get('SELECT p.id, p.body, p.image, p.held, u.username, u.display_name FROM posts p JOIN users u ON u.id = p.user_id WHERE p.id = ?', row.target_id);
+        if (p) target = { id: p.id, text: p.body, image: p.image, author: p.username, authorName: p.display_name, link: `/@${p.username}/video/${p.id}`, held: Boolean(p.held) };
       } else if (row.target_type === 'comment') {
         const c = await db.get(
-          'SELECT c.id, c.body, c.post_id, u.username, u.display_name, pu.username AS owner FROM comments c JOIN users u ON u.id = c.user_id JOIN posts p ON p.id = c.post_id JOIN users pu ON pu.id = p.user_id WHERE c.id = ?',
+          'SELECT c.id, c.body, c.post_id, c.flagged, u.username, u.display_name, pu.username AS owner FROM comments c JOIN users u ON u.id = c.user_id JOIN posts p ON p.id = c.post_id JOIN users pu ON pu.id = p.user_id WHERE c.id = ?',
           row.target_id,
         );
-        if (c) target = { id: c.id, text: c.body, author: c.username, authorName: c.display_name, link: `/@${c.owner}/video/${c.post_id}?commentaire=${c.id}` };
+        if (c) target = { id: c.id, text: c.body, author: c.username, authorName: c.display_name, link: `/@${c.owner}/video/${c.post_id}?commentaire=${c.id}`, held: String(c.flagged || '').split(',').includes('signale') };
       } else if (row.target_type === 'message') {
         // Seul le message signalé est montré à l'administration, jamais le reste de la conversation
         const m = await db.get(
@@ -138,7 +177,7 @@ module.exports = function moderationRoutes(ctx) {
         reporter: row.reporter,
         reporters: row.reporters,
         reasons: [...row.reasons].map((c) => REASONS[c] || c),
-        automatic: code === 'auto',
+        automatic: AUTOMATIC.has(code),
         total: row.total,
         createdAt: row.created_at,
         target,
@@ -176,6 +215,8 @@ module.exports = function moderationRoutes(ctx) {
         await db.run('UPDATE users SET banned_at = ? WHERE id = ?', Date.now(), report.target_id);
         await db.run('DELETE FROM sessions WHERE user_id = ?', report.target_id);
       }
+    } else {
+      await release(report.target_type, report.target_id);
     }
     await db.run(
       'UPDATE reports SET resolved_at = ? WHERE target_type = ? AND target_id = ? AND resolved_at IS NULL',

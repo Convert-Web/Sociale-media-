@@ -96,6 +96,14 @@ const config = {
     // Indicatifs vers lesquels un SMS peut partir (France, outre-mer, Belgique, Suisse, Luxembourg, Monaco)
     countries: (env.SMS_COUNTRIES || '33,262,590,594,596,32,41,352,377').split(',').map((c) => c.replace(/\D/g, '')).filter(Boolean),
   },
+  // Code de confirmation envoyé par courriel à l'inscription (gratuit avec Brevo ou un serveur SMTP).
+  // Désactivé par défaut : à activer (EMAIL_VERIFICATION=1) une fois le courriel d'essai reçu.
+  // Plafond de codes par jour : l'offre gratuite de Brevo envoie 300 courriels par jour en tout.
+  emailVerification: bool(env.EMAIL_VERIFICATION, false),
+  emailCodeDailyLimit: Math.max(1, whole(env.EMAIL_CODE_DAILY_LIMIT, 120)),
+  // Publication masquée (en attendant la décision de l'administration) dès que ce nombre de
+  // personnes différentes l'a signalée ; 0 : jamais masquée automatiquement
+  reportsToHide: whole(env.REPORTS_TO_HIDE, 3),
   // Pièces offertes à la personne qui invite quand son ami crée un compte (0 : pas de récompense),
   // avec un plafond par 24 h et au total contre les faux comptes
   invite: {

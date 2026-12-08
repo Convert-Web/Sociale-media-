@@ -16,7 +16,7 @@ const FEATURED_FOR = 3 * 86400e3; // une actualité reste « À la une » trois 
 const ITEM_SELECT = `
   SELECT j.*, COALESCE(j.topic, s.topic) AS item_topic, s.title AS source_title,
          (SELECT COUNT(*) FROM posts rp JOIN users ru ON ru.id = rp.user_id
-          WHERE rp.journal_id = j.id AND rp.privacy = 'public' AND ru.private_account = 0 AND ru.banned_at IS NULL) AS reactions
+          WHERE rp.journal_id = j.id AND rp.privacy = 'public' AND rp.held = 0 AND ru.private_account = 0 AND ru.banned_at IS NULL) AS reactions
   FROM journal_items j
   LEFT JOIN journal_sources s ON s.id = j.source_id`;
 

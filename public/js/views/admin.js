@@ -84,6 +84,7 @@ async function reports() {
     const box = h('div', { class: 'report', dataset: { target: `${r.type}:${t?.id ?? r.id}` } },
       h('div', { class: 'report-head' }, h('b', null, (r.reasons?.length ? r.reasons : [r.reason]).join(' · ')), h('small', null, `${who} · ${timeAgo(r.createdAt)}${r.total > 1 ? ` · ${r.total} signalements` : ''}`)),
       r.details ? h('p', { class: 'muted' }, r.details) : null,
+      t?.held ? h('p', { class: 'muted' }, r.type === 'post' ? 'Masquée en attendant ta décision : « Classer » la remet en ligne.' : 'Replié derrière un avertissement : « Classer » le retire.') : null,
       t ? h('div', { class: 'report-target' }, t.image ? h('img', { src: t.image, alt: '' }) : null, h('div', null, h('b', null, title), t.text ? h('p', null, t.text.slice(0, 300)) : null, t.link ? h('a', t.link.startsWith('/media/') ? { href: t.link, target: '_blank', rel: 'noopener' } : { href: t.link }, t.link.startsWith('/media/') ? 'Voir la vidéo' : 'Ouvrir') : null)) : h('p', { class: 'muted' }, 'Contenu déjà supprimé.'),
       h('div', { class: 'row-end' },
         h('button', { type: 'button', class: 'btn btn-ghost btn-sm', onclick: () => resolve('dismiss') }, 'Classer'),

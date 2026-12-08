@@ -151,11 +151,13 @@ async function createApp(config, overrides = {}) {
   // Vidéos des messages privés : le compte connecté est lu ici aussi (accès réservé)
   app.use('/media/dm', loadUser(ctx), dmVideoHandler(ctx));
   app.use('/media', mediaHandler(ctx));
+  // Bibliothèques tierces : chaque version a son propre dossier, gardée un an par le navigateur
+  app.use('/vendor', express.static(path.join(PUBLIC_DIR, 'vendor'), { maxAge: '365d', immutable: true, index: false, fallthrough: false }));
   app.use(express.static(PUBLIC_DIR, { maxAge: config.isProd ? '1h' : 0, index: false }));
 
   // Application monopage : toute route « propre » renvoie index.html.
   // Attention : les noms d'utilisateur peuvent contenir un point (/@alex.martin).
-  const STATIC_PREFIX = /^\/(api|media|fonts|js|css|img|demo)\//;
+  const STATIC_PREFIX = /^\/(api|media|fonts|js|css|img|demo|vendor)\//;
   const ASSET_EXT = /\.(js|mjs|css|map|png|jpe?g|gif|webp|svg|ico|woff2?|ttf|json|txt|xml|webmanifest)$/i;
   app.use(async (req, res, next) => {
     if (req.method !== 'GET' && req.method !== 'HEAD') return next();

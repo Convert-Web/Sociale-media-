@@ -209,7 +209,9 @@ function screenAll(...texts) {
   return screen(texts.filter(Boolean).join('\n'));
 }
 
-const labels = (categories) => categories.map((c) => CATEGORIES[c] || c);
+// Avertissements posés par la modération elle-même (pas par le filtre des mots)
+const EXTRA_LABELS = { signale: 'Signalé par plusieurs personnes' };
+const labels = (categories) => categories.map((c) => CATEGORIES[c] || EXTRA_LABELS[c] || c);
 
 // Message d'erreur adressé à l'auteur d'un contenu refusé
 function blockedMessage(categories) {
@@ -247,7 +249,7 @@ function assertClean(field, ...texts) {
 // automatique ouvert est classé (contenu corrigé par son auteur).
 async function autoReport(ctx, type, id, flagged) {
   const open = await ctx.db.get(
-    'SELECT id FROM reports WHERE reporter_id = 0 AND target_type = ? AND target_id = ? AND resolved_at IS NULL',
+    "SELECT id FROM reports WHERE reporter_id = 0 AND target_type = ? AND target_id = ? AND resolved_at IS NULL AND reason LIKE 'auto:%'",
     type, id,
   );
   if (!flagged) {
@@ -259,19 +261,25 @@ async function autoReport(ctx, type, id, flagged) {
     'INSERT INTO reports (reporter_id, target_type, target_id, reason, created_at) VALUES (0, ?, ?, ?, ?)',
     type, id, `auto: ${labels(flagged.split(',')).join(', ')}`, Date.now(),
   );
-  // L'administration est prévenue sur son téléphone (une seule notification visible à la fois)
+  await tellAdmins(ctx, 'Contenu signalé automatiquement', `${labels(flagged.split(',')).join(', ')} — à examiner dans l’administration.`);
+}
+
+// L'administration est prévenue sur son téléphone (une seule notification visible à la fois)
+async function tellAdmins(ctx, title, body) {
   const { sendPush } = require('./push');
   const admins = await ctx.db.all('SELECT id FROM users WHERE is_admin = 1');
-  for (const a of admins) {
-    sendPush(ctx, a.id, {
-      title: 'Contenu signalé automatiquement',
-      body: `${labels(flagged.split(',')).join(', ')} — à examiner dans l’administration.`,
-      url: '/admin?onglet=signalements',
-      tag: 'auto-report',
-    }).catch(() => {});
-  }
+  for (const a of admins) sendPush(ctx, a.id, { title, body, url: '/admin?onglet=signalements', tag: 'auto-report' }).catch(() => {});
+}
+
+// Image repérée par le contrôle fait sur le téléphone avant l'envoi (NSFWJS) : la publication
+// reste masquée (posts.held) jusqu'à la décision de l'administration
+async function imageReport(ctx, postId) {
+  await ctx.db.run("INSERT INTO reports (reporter_id, target_type, target_id, reason, created_at) VALUES (0, 'post', ?, 'nsfw', ?)", postId, Date.now());
+  await tellAdmins(ctx, 'Image à vérifier', 'Une nouvelle publication attend ta décision : elle reste masquée d’ici là.');
 }
 
 module.exports.moderate = moderate;
 module.exports.assertClean = assertClean;
 module.exports.autoReport = autoReport;
+module.exports.imageReport = imageReport;
+module.exports.tellAdmins = tellAdmins;

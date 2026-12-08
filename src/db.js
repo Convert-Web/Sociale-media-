@@ -579,6 +579,22 @@ CREATE TABLE IF NOT EXISTS sms_log (
 );
 CREATE INDEX IF NOT EXISTS idx_sms_log_at ON sms_log(created_at);
 
+-- Confirmation de l'adresse e-mail à l'inscription (EMAIL_VERIFICATION=1) : codes envoyés par
+-- courriel et envois des dernières 24 h (empreintes seulement)
+CREATE TABLE IF NOT EXISTS email_codes (
+  email_hash  TEXT PRIMARY KEY,
+  code_hash   TEXT NOT NULL,
+  expires_at  INTEGER NOT NULL,
+  attempts    INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS email_log (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  email_hash  TEXT NOT NULL,
+  ip_hash     TEXT NOT NULL,
+  created_at  INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_email_log_at ON email_log(created_at);
+
 -- Pièces gagnées grâce aux invitations. Une ligne par numéro de téléphone (empreinte), gardée même
 -- après suppression du compte invité : un même numéro ne rapporte qu'une fois
 CREATE TABLE IF NOT EXISTS invite_rewards (
@@ -641,6 +657,8 @@ const COLUMNS = [
   // Téléphone (empreinte, jamais le numéro) : un compte par numéro. Vide pour les comptes plus anciens
   ['users', 'phone_hash', 'TEXT'],
   ['users', 'phone_verified_at', 'INTEGER'],
+  // Adresse e-mail confirmée par un code (inscriptions faites avec EMAIL_VERIFICATION=1)
+  ['users', 'email_verified_at', 'INTEGER'],
   // Publications
   ['posts', 'sound_id', 'INTEGER'],
   ['posts', 'privacy', "TEXT NOT NULL DEFAULT 'public'"],
@@ -714,6 +732,9 @@ const COLUMNS = [
   ['posts', 'n_plays', 'INTEGER NOT NULL DEFAULT 0'], // lectures de ces comptes
   ['posts', 'n_watched', 'INTEGER NOT NULL DEFAULT 0'], // spectateurs dont le temps regardé est connu
   ['posts', 'ratio_sum', 'REAL NOT NULL DEFAULT 0'], // somme de leurs parts regardées
+  // 1 : publication masquée en attendant la décision de l'administration (plusieurs signalements,
+  // ou image repérée par le contrôle automatique) : seuls son auteur et l'administration la voient
+  ['posts', 'held', 'INTEGER NOT NULL DEFAULT 0'],
 ];
 
 // Compteurs des publications : chaque ajout ou retrait (J'aime, commentaire, favori, republication,

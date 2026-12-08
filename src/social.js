@@ -19,7 +19,7 @@ const FRIEND_OF = (col) => `(EXISTS (SELECT 1 FROM follows f1 WHERE f1.follower_
 
 // Publication visible par le spectateur v (p = publication, u = auteur)
 const VISIBLE = `(p.user_id = v.id OR (
-  u.banned_at IS NULL AND u.is_bot = 0
+  p.held = 0 AND u.banned_at IS NULL AND u.is_bot = 0
   AND (p.privacy = 'public' OR (p.privacy = 'friends' AND ${FRIEND_OF('p.user_id')}))
   AND (u.private_account = 0 OR EXISTS (SELECT 1 FROM follows fa WHERE fa.follower_id = v.id AND fa.followee_id = p.user_id))
   AND NOT ${BLOCKED_WITH('p.user_id')}
@@ -50,7 +50,7 @@ const USER_SELECT = `
     (SELECT COUNT(*) FROM follows f WHERE f.followee_id = u.id) AS followers_count,
     (SELECT COUNT(*) FROM follows f WHERE f.follower_id = u.id) AS following_count,
     (SELECT COALESCE(SUM(lp.n_likes), 0) FROM posts lp WHERE lp.user_id = u.id) AS likes_count,
-    (SELECT COUNT(*) FROM posts cp WHERE cp.user_id = u.id AND (cp.user_id = v.id OR cp.privacy = 'public')) AS posts_count,
+    (SELECT COUNT(*) FROM posts cp WHERE cp.user_id = u.id AND (cp.user_id = v.id OR (cp.privacy = 'public' AND cp.held = 0))) AS posts_count,
     EXISTS(SELECT 1 FROM follows f WHERE f.follower_id = v.id AND f.followee_id = u.id) AS is_following,
     EXISTS(SELECT 1 FROM follows f WHERE f.follower_id = u.id AND f.followee_id = v.id) AS follows_you,
     EXISTS(SELECT 1 FROM follow_requests r WHERE r.requester_id = v.id AND r.target_id = u.id) AS requested,
@@ -132,7 +132,7 @@ function selfUser(ctx, u) {
 const POST_SELECT = `
   SELECT p.id, p.body, p.image, p.created_at, p.edited_at, p.user_id, p.flagged, p.video_id, p.sound_id, p.privacy,
          p.allow_comments, p.allow_duet, p.allow_stitch, p.allow_download, p.category, p.fx, p.bg, p.duet_of, p.stitch_of,
-         p.pinned_at, p.pinned_comment_id, p.share_count, p.guest_views,
+         p.pinned_at, p.pinned_comment_id, p.share_count, p.guest_views, p.held,
          vid.mime AS v_mime, vid.width AS v_width, vid.height AS v_height, vid.duration AS v_duration, vid.size AS v_size,
          u.username, u.display_name, u.avatar, u.verified_at, u.private_account,
          s.title AS s_title, s.post_id AS s_post_id, s.video_id AS s_video_id, s.cover AS s_cover, s.duration AS s_duration,
@@ -254,6 +254,8 @@ function serializePost(ctx, row, viewer) {
     pinnedCommentId: row.pinned_comment_id || null,
     canDelete: mine || Boolean(viewer?.is_admin),
     flagged: flaggedLabels(row.flagged),
+    // Masquée en attendant l'administration : seuls son auteur et l'administration la voient
+    held: Boolean(row.held),
   };
 }
 

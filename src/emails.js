@@ -70,6 +70,22 @@ function resetEmail(config, user, link) {
   return { subject: `${config.appName} — Choisis un nouveau mot de passe`, html, text };
 }
 
+function codeEmail(config, code) {
+  const html = layout({
+    baseUrl: config.baseUrl,
+    appName: config.appName,
+    preheader: `Ton code : ${code}. Valable 15 minutes.`,
+    body:
+      h1('Ton code de confirmation') +
+      p(`Pour terminer ton inscription sur ${esc(config.appName)}, entre ce code :`) +
+      `<p style="margin:18px 0 22px;font:800 34px/1 ${FONT};letter-spacing:0.18em;color:#161823">${esc(code)}</p>` +
+      muted('Il est valable 15 minutes. Ne le donne à personne : l’équipe ne te le demandera jamais.') +
+      muted('Si tu n’as rien demandé, ignore ce courriel : aucun compte ne sera créé.'),
+  });
+  const text = `Ton code de confirmation ${ofName(config.appName)} : ${code}\n\nIl est valable 15 minutes. Ne le donne à personne.\n\nSi tu n'as rien demandé, ignore ce courriel : aucun compte ne sera créé.`;
+  return { subject: `${code} est ton code ${ofName(config.appName)}`, html, text };
+}
+
 function testEmail(config, user) {
   const html = layout({
     baseUrl: config.baseUrl,
@@ -80,4 +96,4 @@ function testEmail(config, user) {
   return { subject: `${config.appName} — Courriel d’essai`, html, text: `L’envoi des courriels ${ofName(config.appName)} fonctionne.` };
 }
 
-module.exports = { welcomeEmail, resetEmail, testEmail, layout, esc };
+module.exports = { welcomeEmail, resetEmail, codeEmail, testEmail, layout, esc };
