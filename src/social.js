@@ -387,6 +387,7 @@ async function onlineSet(ctx, ids) {
 }
 async function touchPresence(ctx, userId, typingTo = null, typingGroup = null) {
   if (!polling(ctx) || !userId) return;
+  ctx.hub.seen?.(userId); // Ably : évènements envoyés à ce compte dès maintenant
   const now = Date.now();
   if (typingTo || typingGroup) {
     await ctx.db.run(

@@ -188,7 +188,11 @@ module.exports = function groupRoutes(ctx) {
   r.post('/groups/:id/typing', async (req, res) => {
     const { group: g } = await access(req);
     await touchPresence(ctx, req.user.id, null, g.id);
-    await G.broadcast(ctx, g, 'gtyping', { from: { id: req.user.id, name: G.firstName(req.user.display_name) } }, { hiddenFrom: req.user.id });
+    // « Tout le monde » avec Ably : pas d'envoi à chaque compte connecté (quota gratuit), le signal
+    // est lu à la relecture de la conversation
+    if (!(g.everyone && ctx.hub.remote)) {
+      await G.broadcast(ctx, g, 'gtyping', { from: { id: req.user.id, name: G.firstName(req.user.display_name) } }, { hiddenFrom: req.user.id });
+    }
     res.json({ ok: true });
   });
 

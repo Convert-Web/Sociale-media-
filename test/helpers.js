@@ -19,6 +19,7 @@ async function startServer(overrides = {}, deps = {}) {
     rateLimit: false,
     adminEmails: [],
     realtime: 'sse',
+    ably: { key: '' }, // jamais la vraie clé d'un fichier .env : Ably simulé par les tests qui le demandent
     ...overrides,
   };
   const created = await createApp(cfg, { stripe: null, mailer: { send: async (m) => mails.push(m), provider: null }, pushSender: async () => {}, ...deps });

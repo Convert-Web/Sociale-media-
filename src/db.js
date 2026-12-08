@@ -887,6 +887,7 @@ async function openDatabase({ url, authToken }) {
     CREATE UNIQUE INDEX IF NOT EXISTS idx_users_phone ON users(phone_hash) WHERE phone_hash IS NOT NULL;
     CREATE INDEX IF NOT EXISTS idx_media_pending ON media(owner_id, created_at) WHERE pending = 1;
     CREATE INDEX IF NOT EXISTS idx_users_banned ON users(id) WHERE banned_at IS NOT NULL;
+    CREATE INDEX IF NOT EXISTS idx_presence_seen ON presence(seen_at);
   `);
   await client.executeMultiple(COUNTERS);
   await countAll(client);

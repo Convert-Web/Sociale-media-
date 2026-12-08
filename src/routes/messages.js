@@ -21,7 +21,7 @@ const dmImageUrl = (messageId, path) => `/media/dm/m/${messageId}.${String(path)
 module.exports = function messageRoutes(ctx) {
   const r = express.Router();
   const { db } = ctx;
-  r.use(['/conversations', '/counters', '/stream', '/share', '/messages'], requireAuth);
+  r.use(['/conversations', '/counters', '/stream', '/realtime', '/share', '/messages'], requireAuth);
   r.use('/stories/:id/reply', requireAuth);
 
   // Stories auxquelles des messages répondent : miniature tant que la story est en ligne
@@ -495,9 +495,19 @@ module.exports = function messageRoutes(ctx) {
   r.get('/counters', async (req, res) => {
     await touchPresence(ctx, req.user.id);
     const c = await counters(ctx, req.user.id);
+    // Ably refuse les envois depuis peu : l'application ferme sa connexion et relit plus souvent
+    if (ctx.ably && !ctx.ably.ready()) c.push = false;
     if (req.query.n === undefined && req.query.m === undefined) return res.json(c);
     const since = (v) => (v === undefined || v === '' ? null : Math.max(0, Number.parseInt(v, 10) || 0));
     res.json({ ...c, fresh: await freshSince(ctx, req.user.id, { n: since(req.query.n), m: since(req.query.m), g: since(req.query.g) }) });
+  });
+
+  // Jeton de la connexion Ably (évènements de ce compte seulement), valable une heure
+  r.get('/realtime/token', async (req, res) => {
+    if (!ctx.ably?.ready()) fail(404, 'Temps réel indisponible : relecture régulière.', 'NO_PUSH');
+    await touchPresence(ctx, req.user.id);
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(ctx.ably.grant([ctx.ably.channels.user(req.user.id)]));
   });
 
   // Flux temps réel (Server-Sent Events)

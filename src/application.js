@@ -7,6 +7,7 @@ const Stripe = require('stripe');
 
 const { openDatabase } = require('./db');
 const { Hub } = require('./realtime');
+const { createAbly, AblyHub, ablyMiddleware, ABLY_HOST } = require('./ably');
 const { createMailer } = require('./mailer');
 const { createSmsSender } = require('./phone');
 const { loadUser, csrfGuard } = require('./auth');
@@ -31,7 +32,8 @@ function securityHeaders(config) {
     "style-src 'self' 'unsafe-inline'",
     "font-src 'self'",
     "script-src 'self'",
-    "connect-src 'self'",
+    // Ably : évènements instantanés sur Vercel (voir src/ably.js ; même règle que vercel.json)
+    `connect-src 'self' ${ABLY_HOST}`,
     "object-src 'none'",
     "base-uri 'self'",
     "form-action 'self'",
@@ -56,10 +58,14 @@ function securityHeaders(config) {
 }
 
 async function createApp(config, overrides = {}) {
+  // Ably (temps réel sur Vercel) : null sans clé ou avec un serveur classique
+  const ably = 'ably' in overrides ? overrides.ably : createAbly(config, { fetch: overrides.ablyFetch });
+  const hub = overrides.hub || new Hub();
   const ctx = {
     config,
     db: overrides.db || (await openDatabase(config.database)),
-    hub: overrides.hub || new Hub(),
+    hub: ably ? new AblyHub(hub, ably) : hub,
+    ably,
     mailer: overrides.mailer || createMailer(config),
     stripe: 'stripe' in overrides ? overrides.stripe : config.stripe.secretKey ? new Stripe(config.stripe.secretKey) : null,
     pushSender: overrides.pushSender,
@@ -89,6 +95,8 @@ async function createApp(config, overrides = {}) {
     next();
   });
   app.use('/api', csrfGuard, loadUser(ctx));
+  // Ably : présence relue et évènements publiés avant la fin de chaque réponse
+  if (ably) app.use('/api', ablyMiddleware(ctx));
 
   if (config.rateLimit) {
     const tooMany = { error: 'Trop de tentatives. Patiente quelques minutes.' };

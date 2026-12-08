@@ -368,11 +368,14 @@ const groupTitle = (group) => `${group.emoji} ${group.name}`;
 async function deliver(ctx, group, row, sender, message) {
   const head = { id: group.id, name: group.name, emoji: group.emoji, everyone: Boolean(group.everyone) };
   const from = authorOf({ ...sender, user_id: sender.id });
-  for (const m of await onlineMembers(ctx, group, sender.id)) {
+  const online = await onlineMembers(ctx, group, sender.id);
+  for (const m of online) {
     const echo = m.id === sender.id;
     ctx.hub.send(m.id, 'gmessage', { message, group: head, from, muted: m.muted, echo: echo || undefined });
-    if (!echo && !m.muted) await pushCounters(ctx, m.id);
   }
+  // Compteurs des membres concernés : calculés 8 par 8 (un grand groupe ne retarde pas l'envoi)
+  const counted = online.filter((m) => m.id !== sender.id && !m.muted);
+  for (let i = 0; i < counted.length; i += 8) await Promise.all(counted.slice(i, i + 8).map((m) => pushCounters(ctx, m.id)));
   const targets = await ctx.db.all(
     `SELECT u.id, u.notify_prefs FROM chat_members gm JOIN users u ON u.id = gm.user_id
      WHERE gm.group_id = ? AND gm.role != 'out' AND gm.muted = 0 AND u.id != ? AND u.banned_at IS NULL AND u.is_bot = 0

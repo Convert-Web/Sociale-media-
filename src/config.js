@@ -117,6 +117,9 @@ const config = {
   // « sse » : connexion permanente ; « poll » : rafraîchissement régulier
   // (obligatoire sur les hébergeurs « serverless » comme Vercel).
   realtime: env.REALTIME === 'sse' || env.REALTIME === 'poll' ? env.REALTIME : env.VERCEL ? 'poll' : 'sse',
+  // Sans connexion permanente (Vercel) : évènements instantanés par Ably (offre gratuite) si une clé
+  // d'API est réglée (ABLY_API_KEY) ; sans clé, relecture régulière
+  ably: { key: (env.ABLY_API_KEY || '').trim() },
   // LIVE : serveurs ICE et nombre de spectateurs par LIVE (chaque spectateur reçoit l'image directement)
   ice: iceServers(),
   liveMaxViewers: Math.max(1, Number(env.LIVE_MAX_VIEWERS) || 25),

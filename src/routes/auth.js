@@ -47,6 +47,8 @@ module.exports = function authRoutes(ctx) {
       config: {
         appName: config.appName,
         realtime: config.realtime,
+        // Évènements instantanés par Ably (Vercel avec une clé) : l'application demande son jeton
+        push: Boolean(ctx.ably) || undefined,
         version: config.version,
         videoMaxBytes: config.videoMaxBytes,
         videoMaxSeconds: config.videoMaxSeconds,

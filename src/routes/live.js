@@ -3,6 +3,8 @@
 // La mise en relation (offres et réponses WebRTC) passe par de simples requêtes interrogées
 // régulièrement : cela fonctionne partout, y compris sur Vercel (sans connexion permanente).
 // Le fil du direct (commentaires, arrivées, cœurs, cadeaux) passe par la même interrogation.
+// Avec Ably (voir src/ably.js), offres, réponses et fil arrivent aussi instantanément ; les
+// interrogations, plus espacées, restent là en secours.
 const crypto = require('node:crypto');
 const express = require('express');
 const { requireAuth } = require('../auth');
@@ -12,7 +14,7 @@ const { authorOf, notify, isBlocked, VIEWER, BLOCKED_WITH, NOW_MS } = require('.
 const { sendGift, giftById } = require('../wallet');
 
 const BEAT_TIMEOUT = 45e3; // direct terminé si le créateur ne donne plus signe de vie
-const VIEWER_TIMEOUT = 12e3; // les spectateurs se signalent toutes les 1,3 s (4 s en arrière-plan)
+const VIEWER_TIMEOUT = 20e3; // les spectateurs se signalent toutes les 1,3 s (4 s en arrière-plan, 5 s avec Ably)
 const MAX_SDP = 20000;
 
 module.exports = function liveRoutes(ctx) {
@@ -88,25 +90,43 @@ module.exports = function liveRoutes(ctx) {
     following: viewer ? Boolean(await db.get('SELECT 1 FROM follows WHERE follower_id = ? AND followee_id = ?', viewer.id, l.user_id)) : false,
   });
 
+  const EVENT_SELECT = `SELECT e.*, u.username, u.display_name, u.avatar, u.verified_at FROM live_events e LEFT JOIN users u ON u.id = e.user_id`;
+  const serializeEvent = (e) => ({
+    id: e.id,
+    type: e.type,
+    user: e.username ? authorOf({ ...e, user_id: e.user_id }) : null,
+    body: e.body,
+    gift: e.gift ? giftById(e.gift) : null,
+    count: e.count,
+    createdAt: e.created_at,
+  });
+
   async function events(liveId, after) {
-    const rows = await db.all(
-      `SELECT e.*, u.username, u.display_name, u.avatar, u.verified_at FROM live_events e LEFT JOIN users u ON u.id = e.user_id
-       WHERE e.live_id = ? AND e.id > ? ORDER BY e.id ASC LIMIT 100`,
-      liveId, after || 0,
-    );
-    return rows.map((e) => ({
-      id: e.id,
-      type: e.type,
-      user: e.username ? authorOf({ ...e, user_id: e.user_id }) : null,
-      body: e.body,
-      gift: e.gift ? giftById(e.gift) : null,
-      count: e.count,
-      createdAt: e.created_at,
-    }));
+    const rows = await db.all(`${EVENT_SELECT} WHERE e.live_id = ? AND e.id > ? ORDER BY e.id ASC LIMIT 100`, liveId, after || 0);
+    return rows.map(serializeEvent);
   }
 
-  const addEvent = (liveId, userId, type, { body = '', gift = null, count = 1 } = {}) =>
-    db.run('INSERT INTO live_events (live_id, user_id, type, body, gift, count, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)', liveId, userId, type, body, gift, count, Date.now());
+  // Ably : au plus une ligne de cœurs publiée toutes les 0,7 s par LIVE (les autres restent dans le
+  // fil relu régulièrement) ; commentaires, arrivées, cadeaux et fin : toujours publiés
+  const lastLikeOut = new Map();
+  function likeSlot(liveId) {
+    const now = Date.now();
+    if (now - (lastLikeOut.get(liveId) || 0) < 700) return false;
+    lastLikeOut.delete(liveId);
+    lastLikeOut.set(liveId, now);
+    if (lastLikeOut.size > 500) lastLikeOut.delete(lastLikeOut.keys().next().value);
+    return true;
+  }
+
+  async function addEvent(liveId, userId, type, { body = '', gift = null, count = 1 } = {}) {
+    const { lastInsertRowid } = await db.run(
+      'INSERT INTO live_events (live_id, user_id, type, body, gift, count, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+      liveId, userId, type, body, gift, count, Date.now(),
+    );
+    if (!ctx.ably || (type === 'like' && !likeSlot(liveId))) return;
+    const row = await db.get(`${EVENT_SELECT} WHERE e.id = ?`, lastInsertRowid);
+    if (row) ctx.ably.publish(ctx.ably.channels.live(liveId), 'event', serializeEvent(row));
+  }
 
   // Directs en cours (les plus regardés d'abord)
   r.get('/live', async (req, res) => {
@@ -167,7 +187,7 @@ module.exports = function liveRoutes(ctx) {
     const gone = await db.all('SELECT peer FROM live_viewers WHERE live_id = ? AND last_seen <= ? AND last_seen > ?', live.id, now - VIEWER_TIMEOUT, now - VIEWER_TIMEOUT - 30e3);
     const fresh = await db.get('SELECT likes, diamonds FROM lives WHERE id = ?', live.id);
     res.json({
-      offers: offers.map((o) => ({ peer: o.peer, sdp: o.sdp })),
+      offers: offers.map((o) => ({ id: o.id, peer: o.peer, sdp: o.sdp })),
       gone: gone.map((g) => g.peer),
       events: await events(live.id, intParam(req.query.after)),
       viewers: await viewersOf(live.id),
@@ -183,6 +203,8 @@ module.exports = function liveRoutes(ctx) {
     const sdp = String(req.body?.sdp || '');
     if (!/^[a-f0-9]{16}$/.test(peer) || !sdp || sdp.length > MAX_SDP) fail(400, 'Réponse invalide.');
     await db.run("INSERT INTO live_signals (live_id, peer, kind, sdp, created_at) VALUES (?, ?, 'answer', ?, ?)", live.id, peer, sdp, Date.now());
+    // Ably : la réponse part aussitôt au spectateur, avec le numéro de l'offre à laquelle elle répond
+    ctx.ably?.publish(ctx.ably.channels.peer(live.id, peer), 'answer', { offer: intParam(req.body?.offer) || null, sdp });
     res.json({ ok: true });
   });
 
@@ -233,8 +255,11 @@ module.exports = function liveRoutes(ctx) {
     if (!/^[a-f0-9]{16}$/.test(peer) || !sdp || sdp.length > MAX_SDP) fail(400, 'Offre invalide.');
     if (!(await db.get('SELECT 1 FROM live_viewers WHERE live_id = ? AND peer = ?', live.id, peer))) fail(409, 'Rejoins d’abord le LIVE.');
     await db.run('DELETE FROM live_signals WHERE live_id = ? AND peer = ?', live.id, peer);
-    await db.run("INSERT INTO live_signals (live_id, peer, kind, sdp, created_at) VALUES (?, ?, 'offer', ?, ?)", live.id, peer, sdp, Date.now());
-    res.json({ ok: true });
+    const { lastInsertRowid } = await db.run("INSERT INTO live_signals (live_id, peer, kind, sdp, created_at) VALUES (?, ?, 'offer', ?, ?)", live.id, peer, sdp, Date.now());
+    const id = Number(lastInsertRowid);
+    // Ably : l'offre part aussitôt au créateur (qui l'ignore s'il l'a déjà reçue par sa relecture)
+    ctx.ably?.publish(ctx.ably.channels.host(live.id), 'offer', { id, peer, sdp });
+    res.json({ ok: true, id });
   });
 
   // Spectateur, toutes les secondes et demie : réponse du créateur, fil du direct, état
@@ -257,10 +282,27 @@ module.exports = function liveRoutes(ctx) {
   });
 
   r.post('/live/:id/leave', async (req, res) => {
+    const id = intParam(req.params.id);
     const peer = String(req.body?.peer || '');
-    await db.run('DELETE FROM live_viewers WHERE live_id = ? AND peer = ?', intParam(req.params.id), peer);
-    await db.run('DELETE FROM live_signals WHERE live_id = ? AND peer = ?', intParam(req.params.id), peer);
+    const { changes } = await db.run('DELETE FROM live_viewers WHERE live_id = ? AND peer = ?', id, peer);
+    await db.run('DELETE FROM live_signals WHERE live_id = ? AND peer = ?', id, peer);
+    // Ably : le créateur ferme aussitôt la connexion de ce spectateur
+    if (changes && id) ctx.ably?.publish(ctx.ably.channels.host(id), 'gone', { peer });
     res.json({ ok: true });
+  });
+
+  // Jeton Ably du LIVE (valable une heure) : le créateur écoute le fil et les offres des spectateurs ;
+  // un spectateur (même sans compte) écoute le fil et la réponse qui lui est destinée
+  r.get('/live/:id/realtime', async (req, res) => {
+    if (!ctx.ably?.ready()) fail(404, 'Temps réel indisponible : relecture régulière.', 'NO_PUSH');
+    const live = await loadLive(req);
+    const ch = ctx.ably.channels;
+    res.setHeader('Cache-Control', 'no-store');
+    if (req.user?.id === live.user_id) return res.json(ctx.ably.grant([ch.live(live.id), ch.host(live.id)]));
+    const peer = String(req.query.peer || '');
+    const joined = /^[a-f0-9]{16}$/.test(peer) && (await db.get('SELECT 1 FROM live_viewers WHERE live_id = ? AND peer = ?', live.id, peer));
+    if (!joined) fail(409, 'Rejoins d’abord le LIVE.');
+    res.json(ctx.ably.grant([ch.live(live.id), ch.peer(live.id, peer)]));
   });
 
   r.post('/live/:id/comment', requireAuth, async (req, res) => {

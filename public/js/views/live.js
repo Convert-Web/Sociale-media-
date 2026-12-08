@@ -1,9 +1,11 @@
 // LIVE : liste des directs, studio du créateur et écran du spectateur.
 // L'image passe directement du téléphone du créateur à celui de chaque spectateur (WebRTC) ;
 // la mise en relation et le fil du direct (commentaires, cœurs, cadeaux) passent par de simples
-// requêtes répétées, ce qui fonctionne sur tous les hébergeurs (Vercel compris).
+// requêtes répétées, ce qui fonctionne sur tous les hébergeurs (Vercel compris). Avec Ably (si le
+// serveur en a la clé), ils arrivent aussi instantanément et les requêtes s'espacent.
 import { api, enc } from '../api.js';
 import { store } from '../store.js';
+import { openStream } from '../ably.js';
 import { goBack } from '../router.js';
 import { h, icon, avatar, short, num, toast, emptyState, spinner, verifiedMark, duration, shareLink, plural, confirmDialog } from '../dom.js';
 import { willAsk, askedBefore, noteAsked, askTip, cameraError } from '../camaccess.js';
@@ -205,8 +207,22 @@ async function viewerView(ctx, username) {
   } }, input);
   input.addEventListener('focus', () => needLogin('Connecte-toi pour commenter.') && input.blur());
   let pendingLikes = 0;
+  let likeTimer = 0;
   const sentLikes = []; // envois d'un visiteur (sans compte) : ses cœurs sont déjà affichés
-  const heartBtn = h('button', { type: 'button', class: 'live-act', 'aria-label': 'Envoyer des cœurs', onclick: () => { pendingLikes++; chat.floatHeart(); } }, icon('heart-fill'));
+  // Cœurs regroupés : un envoi au plus toutes les 1,2 s
+  const sendLikes = () => {
+    likeTimer = 0;
+    const likes = pendingLikes;
+    pendingLikes = 0;
+    if (!likes || destroyed || ended) return;
+    if (!store.user) sentLikes.push(likes);
+    api.post(`/api/live/${live.id}/like`, { count: likes }).catch(() => {});
+  };
+  const heartBtn = h('button', { type: 'button', class: 'live-act', 'aria-label': 'Envoyer des cœurs', onclick: () => {
+    pendingLikes++;
+    chat.floatHeart();
+    if (!likeTimer) likeTimer = setTimeout(sendLikes, 1200);
+  } }, icon('heart-fill'));
   const giftBtn = h('button', { type: 'button', class: 'live-act', 'aria-label': 'Cadeaux', onclick: () => !needLogin('Connecte-toi pour offrir des cadeaux.') && giftSheet(live.id, () => pollNow(), `/live/${live.host.username}`) }, icon('gift'));
   const shareBtn = h('button', { type: 'button', class: 'live-act', 'aria-label': 'Partager', onclick: async () => { await shareLink(`${live.host.displayName} est en LIVE sur AURUM`, `/live/${enc(live.host.username)}`); if (store.user) api.post(`/api/live/${live.id}/event`, { type: 'share' }).catch(() => {}); } }, icon('shareFill'));
   const root = h('div', { class: 'live-room' },
@@ -223,6 +239,54 @@ async function viewerView(ctx, username) {
   let awaitingAnswer = false;
   let retryTimer = 0;
   let pollTimer = 0;
+  let offerId = 0; // offre en cours (une réponse arrivée en retard pour une offre plus ancienne est ignorée)
+  let rt = null; // connexion Ably du LIVE
+  let rtUp = false;
+  let endShown = false;
+
+  // Fil du direct, par la relecture ou par Ably : chaque évènement une seule fois
+  const shown = new Set();
+  function take(e) {
+    if (!e?.id || shown.has(e.id)) return;
+    shown.add(e.id);
+    if (shown.size > 600) shown.delete(shown.values().next().value);
+    after = Math.max(after, e.id);
+    if (e.type === 'end') return showEnded();
+    // Ses propres cœurs sont déjà affichés (avec un compte : par l'identifiant ; sans : par l'envoi)
+    if (e.type === 'like' && e.user && e.user.id === store.user?.id) return;
+    if (e.type === 'like' && !e.user && !store.user) {
+      const i = sentLikes.indexOf(e.count);
+      if (i >= 0) {
+        sentLikes.splice(i, 1);
+        return;
+      }
+    }
+    chat.show(e);
+  }
+
+  async function applyAnswer(d) {
+    if (!d?.sdp || !d.offer || d.offer !== offerId || !pc || pc.signalingState !== 'have-local-offer') return;
+    awaitingAnswer = false;
+    clearTimeout(retryTimer);
+    await pc.setRemoteDescription({ type: 'answer', sdp: d.sdp }).catch(() => {});
+  }
+
+  // Ably : fil du direct et réponse du créateur instantanés (refusé : relecture comme avant)
+  function listen() {
+    if (rt || destroyed || ended || !peer || !store.config?.push) return;
+    rt = openStream(`/api/live/${live.id}/realtime?peer=${peer}`, {
+      onEvent: (name, data) => {
+        if (destroyed || ended) return;
+        if (name === 'event') take(data);
+        else if (name === 'answer') applyAnswer(data);
+      },
+      onState: (up) => {
+        rtUp = up;
+        if (up) pollNow();
+      },
+    });
+  }
+
   async function connect() {
     if (destroyed || ended) return;
     clearTimeout(retryTimer);
@@ -230,10 +294,8 @@ async function viewerView(ctx, username) {
     try {
       const j = await api.post(`/api/live/${live.id}/join`, peer ? { peer } : {});
       peer = j.peer;
-      if (!after) {
-        for (const e of j.recent) chat.show(e);
-        after = j.recent[j.recent.length - 1]?.id || 0;
-      }
+      if (!after) for (const e of j.recent) take(e);
+      listen();
       pc = new RTCPeerConnection({ iceServers: j.iceServers });
       pc.addTransceiver('video', { direction: 'recvonly' });
       pc.addTransceiver('audio', { direction: 'recvonly' });
@@ -262,7 +324,8 @@ async function viewerView(ctx, username) {
       };
       await pc.setLocalDescription(await pc.createOffer());
       await waitIce(pc);
-      await api.post(`/api/live/${live.id}/offer`, { peer, sdp: pc.localDescription.sdp });
+      const sent = await api.post(`/api/live/${live.id}/offer`, { peer, sdp: pc.localDescription.sdp });
+      offerId = sent?.id || 0;
       awaitingAnswer = true;
       // Pas de réponse au bout de 15 s : nouvelle tentative
       retryTimer = setTimeout(() => awaitingAnswer && connect(), 15000);
@@ -277,6 +340,9 @@ async function viewerView(ctx, username) {
   }
   function showEnded() {
     ended = true;
+    if (endShown) return;
+    endShown = true;
+    rt?.close();
     pc?.close();
     status.hidden = true;
     unmute.hidden = true;
@@ -284,40 +350,30 @@ async function viewerView(ctx, username) {
     closeSheet(); // les cadeaux (ou le partage) ouverts n'ont plus lieu d'être
     root.append(h('div', { class: 'live-ended' }, h('h2', null, 'Le LIVE est terminé'), avatar(live.host, 'xl'), h('b', null, live.host.displayName), !following ? h('button', { type: 'button', class: 'btn btn-primary', onclick: () => followBtn.click() }, 'Suivre') : null, h('a', { href: `/@${enc(live.host.username)}`, class: 'btn btn-ghost' }, 'Voir le profil'), h('a', { href: '/live', class: 'link-btn' }, 'Autres LIVE')));
   }
+  // Signe de vie, réponse du créateur, fil du direct, nombre de spectateurs : toutes les 1,3 s
+  // (4 s en arrière-plan) ; toutes les 5 s quand Ably envoie le reste. Une seule relecture à la fois.
+  let inflight = false;
   async function poll() {
-    if (destroyed || ended) return;
+    if (destroyed || ended || inflight) return;
+    inflight = true;
+    clearTimeout(pollTimer);
     try {
-      const likes = pendingLikes;
-      pendingLikes = 0;
-      if (likes) {
-        if (!store.user) sentLikes.push(likes);
-        api.post(`/api/live/${live.id}/like`, { count: likes }).catch(() => {});
-      }
       const d = await api.get(`/api/live/${live.id}/poll?peer=${peer || ''}&after=${after}`);
       if (d.answer && pc && pc.signalingState === 'have-local-offer') {
         awaitingAnswer = false;
         clearTimeout(retryTimer);
         await pc.setRemoteDescription({ type: 'answer', sdp: d.answer });
       }
-      for (const e of d.events) {
-        after = Math.max(after, e.id);
-        // Ses propres cœurs sont déjà affichés (avec un compte : par l'identifiant ; sans : par l'envoi)
-        if (e.type === 'like' && e.user && e.user.id === store.user?.id) continue;
-        if (e.type === 'like' && !e.user && !store.user) {
-          const i = sentLikes.indexOf(e.count);
-          if (i >= 0) {
-            sentLikes.splice(i, 1);
-            continue;
-          }
-        }
-        chat.show(e);
-      }
+      for (const e of d.events) take(e);
       viewersEl.textContent = viewersLabel(d.viewers);
-      if (d.ended) return showEnded();
+      if (d.ended) showEnded();
     } catch {
       /* nouvel essai au prochain tour */
+    } finally {
+      inflight = false;
     }
-    pollTimer = setTimeout(poll, document.hidden ? 4000 : 1300);
+    if (destroyed || ended) return;
+    pollTimer = setTimeout(poll, rtUp ? 5000 : document.hidden ? 4000 : 1300);
   }
   const pollNow = () => {
     clearTimeout(pollTimer);
@@ -353,6 +409,8 @@ async function viewerView(ctx, username) {
     destroyed = true;
     clearTimeout(retryTimer);
     clearTimeout(pollTimer);
+    clearTimeout(likeTimer);
+    rt?.close();
     removeEventListener('pagehide', leave);
     document.removeEventListener('visibilitychange', onVisibility);
     leave();
@@ -415,6 +473,8 @@ async function hostView(ctx) {
   let pollTimer = 0;
   let clockTimer = 0;
   let destroyed = false;
+  let rt = null; // connexion Ably du LIVE (offres des spectateurs, fil du direct)
+  let rtUp = false;
   const chat = chatFeed();
   const viewersEl = h('small', { hidden: true }, '');
   const statsEl = h('span', { class: 'live-stats' });
@@ -455,30 +515,63 @@ async function hostView(ctx) {
       await pc.setRemoteDescription({ type: 'offer', sdp: offer.sdp });
       await pc.setLocalDescription(await pc.createAnswer());
       await waitIce(pc);
-      await api.post(`/api/live/${live.id}/answer`, { peer: offer.peer, sdp: pc.localDescription.sdp });
+      await api.post(`/api/live/${live.id}/answer`, { peer: offer.peer, offer: offer.id || undefined, sdp: pc.localDescription.sdp });
     } catch (err) {
       console.warn('LIVE : connexion d’un spectateur impossible', err);
     }
   }
+  // Une offre arrive par Ably et par la relecture : une seule réponse par offre
+  const answered = new Set();
+  function takeOffer(o) {
+    if (!o?.sdp || !o.peer || !stream) return;
+    if (o.id) {
+      if (answered.has(o.id)) return;
+      answered.add(o.id);
+      if (answered.size > 500) answered.delete(answered.values().next().value);
+    }
+    answer(o);
+  }
+  const shown = new Set();
+  function take(e) {
+    if (!e?.id || shown.has(e.id)) return;
+    shown.add(e.id);
+    if (shown.size > 600) shown.delete(shown.values().next().value);
+    after = Math.max(after, e.id);
+    chat.show(e);
+  }
+  const dropPeer = (p) => {
+    peers.get(p)?.close();
+    peers.delete(p);
+  };
+  // Ably : offres des spectateurs, départs et fil du direct instantanés
+  function listen() {
+    if (rt || !live || !store.config?.push) return;
+    const id = live.id;
+    rt = openStream(`/api/live/${id}/realtime`, {
+      onEvent: (name, data) => {
+        if (destroyed || live?.id !== id) return;
+        if (name === 'offer') takeOffer(data);
+        else if (name === 'gone' && data?.peer) dropPeer(data.peer);
+        else if (name === 'event') take(data);
+      },
+      onState: (up) => (rtUp = up),
+    });
+  }
+  // Signe de vie, offres, départs, fil, compteurs : chaque seconde ; toutes les 3 s avec Ably
   async function poll() {
     if (destroyed || !live) return;
     try {
       const d = await api.get(`/api/live/${live.id}/host?after=${after}`);
-      for (const o of d.offers) answer(o);
-      for (const p of d.gone) {
-        peers.get(p)?.close();
-        peers.delete(p);
-      }
-      for (const e of d.events) {
-        chat.show(e);
-        after = Math.max(after, e.id);
-      }
+      for (const o of d.offers) takeOffer(o);
+      for (const p of d.gone) dropPeer(p);
+      for (const e of d.events) take(e);
       viewersEl.textContent = viewersLabel(d.viewers);
       statsEl.replaceChildren(h('span', null, icon('heart-fill', 'icon-xs'), short(d.likes)), h('span', null, icon('diamond', 'icon-xs'), short(d.diamonds)));
     } catch (err) {
       if (err.code === 'LIVE_ENDED') return finish();
     }
-    pollTimer = setTimeout(poll, 1000);
+    if (destroyed || !live) return;
+    pollTimer = setTimeout(poll, rtUp ? 3000 : 1000);
   }
   startBtn.addEventListener('click', async () => {
     if (!stream && !(await openCamera())) return;
@@ -496,6 +589,7 @@ async function hostView(ctx) {
       const t0 = Date.now();
       clockTimer = setInterval(() => (clock.textContent = duration((Date.now() - t0) / 1000)), 1000);
       toast('Tu es en LIVE !');
+      listen();
       poll();
     } catch (err) {
       startBtn.disabled = false;
@@ -505,6 +599,8 @@ async function hostView(ctx) {
   async function finish({ silent = false } = {}) {
     clearTimeout(pollTimer);
     clearInterval(clockTimer);
+    rt?.close();
+    rt = null;
     for (const pc of peers.values()) pc.close();
     peers.clear();
     let summary = null;
@@ -533,6 +629,7 @@ async function hostView(ctx) {
     if (live) endOnLeave();
     clearTimeout(pollTimer);
     clearInterval(clockTimer);
+    rt?.close();
     for (const pc of peers.values()) pc.close();
     stream?.getTracks().forEach((t) => t.stop());
   });
