@@ -704,7 +704,68 @@ const COLUMNS = [
   ['wallet_tx', 'bonus', 'INTEGER NOT NULL DEFAULT 0'],
   // « écrit… » dans un groupe (sans connexion permanente)
   ['presence', 'typing_group', 'INTEGER'],
+  // Compteurs d'une publication tenus à jour par la base elle-même (voir COUNTERS) : le fil et
+  // les cartes les lisent directement au lieu de tout recompter à chaque affichage
+  ['posts', 'n_likes', 'INTEGER NOT NULL DEFAULT 0'],
+  ['posts', 'n_comments', 'INTEGER NOT NULL DEFAULT 0'],
+  ['posts', 'n_saves', 'INTEGER NOT NULL DEFAULT 0'],
+  ['posts', 'n_reposts', 'INTEGER NOT NULL DEFAULT 0'],
+  ['posts', 'n_views', 'INTEGER NOT NULL DEFAULT 0'], // spectateurs (comptes)
+  ['posts', 'n_plays', 'INTEGER NOT NULL DEFAULT 0'], // lectures de ces comptes
+  ['posts', 'n_watched', 'INTEGER NOT NULL DEFAULT 0'], // spectateurs dont le temps regardé est connu
+  ['posts', 'ratio_sum', 'REAL NOT NULL DEFAULT 0'], // somme de leurs parts regardées
 ];
+
+// Compteurs des publications : chaque ajout ou retrait (J'aime, commentaire, favori, republication,
+// vue) met à jour la publication dans la même écriture, y compris les suppressions en cascade.
+// Un doublon ignoré (INSERT OR IGNORE) ne compte pas.
+const COUNTER_TABLES = [['likes', 'n_likes'], ['comments', 'n_comments'], ['bookmarks', 'n_saves'], ['reposts', 'n_reposts']];
+const WATCHED = (r) => `(CASE WHEN ${r}.watch_ms > 0 THEN 1 ELSE 0 END)`;
+const RATIO = (r) => `(CASE WHEN ${r}.watch_ms > 0 THEN ${r}.ratio ELSE 0 END)`;
+const COUNTERS = `
+${COUNTER_TABLES.map(([t, c]) => `
+CREATE TRIGGER IF NOT EXISTS trg_${t}_count_ins AFTER INSERT ON ${t} BEGIN
+  UPDATE posts SET ${c} = ${c} + 1 WHERE id = NEW.post_id;
+END;
+CREATE TRIGGER IF NOT EXISTS trg_${t}_count_del AFTER DELETE ON ${t} BEGIN
+  UPDATE posts SET ${c} = MAX(0, ${c} - 1) WHERE id = OLD.post_id;
+END;`).join('')}
+CREATE TRIGGER IF NOT EXISTS trg_views_count_ins AFTER INSERT ON video_views BEGIN
+  UPDATE posts SET n_views = n_views + 1, n_plays = n_plays + NEW.plays,
+    n_watched = n_watched + ${WATCHED('NEW')}, ratio_sum = ratio_sum + ${RATIO('NEW')}
+  WHERE id = NEW.post_id;
+END;
+CREATE TRIGGER IF NOT EXISTS trg_views_count_upd AFTER UPDATE OF plays, watch_ms, ratio ON video_views
+WHEN NEW.plays != OLD.plays OR NEW.watch_ms != OLD.watch_ms OR NEW.ratio != OLD.ratio BEGIN
+  UPDATE posts SET n_plays = MAX(0, n_plays + NEW.plays - OLD.plays),
+    n_watched = MAX(0, n_watched + ${WATCHED('NEW')} - ${WATCHED('OLD')}),
+    ratio_sum = MAX(0, ratio_sum + ${RATIO('NEW')} - ${RATIO('OLD')})
+  WHERE id = NEW.post_id;
+END;
+CREATE TRIGGER IF NOT EXISTS trg_views_count_del AFTER DELETE ON video_views BEGIN
+  UPDATE posts SET n_views = MAX(0, n_views - 1), n_plays = MAX(0, n_plays - OLD.plays),
+    n_watched = MAX(0, n_watched - ${WATCHED('OLD')}), ratio_sum = MAX(0, ratio_sum - ${RATIO('OLD')})
+  WHERE id = OLD.post_id;
+END;
+CREATE INDEX IF NOT EXISTS idx_posts_likes ON posts(n_likes);
+CREATE INDEX IF NOT EXISTS idx_posts_created ON posts(created_at);
+`;
+
+// Compteurs recalculés une fois pour toutes les publications déjà là (puis tenus à jour par COUNTERS)
+async function countAll(client) {
+  const done = await client.execute("SELECT 1 FROM settings WHERE key = 'vibz:counters-v1'");
+  if (done.rows.length) return;
+  await client.execute(`UPDATE posts SET
+    n_likes = (SELECT COUNT(*) FROM likes WHERE post_id = posts.id),
+    n_comments = (SELECT COUNT(*) FROM comments WHERE post_id = posts.id),
+    n_saves = (SELECT COUNT(*) FROM bookmarks WHERE post_id = posts.id),
+    n_reposts = (SELECT COUNT(*) FROM reposts WHERE post_id = posts.id),
+    n_views = (SELECT COUNT(*) FROM video_views WHERE post_id = posts.id),
+    n_plays = (SELECT COALESCE(SUM(plays), 0) FROM video_views WHERE post_id = posts.id),
+    n_watched = (SELECT COUNT(*) FROM video_views WHERE post_id = posts.id AND watch_ms > 0),
+    ratio_sum = (SELECT COALESCE(SUM(ratio), 0) FROM video_views WHERE post_id = posts.id AND watch_ms > 0)`);
+  await client.execute("INSERT OR IGNORE INTO settings (key, value) VALUES ('vibz:counters-v1', '1')");
+}
 
 async function migrate(client) {
   // Toutes les colonnes existantes en une seule requête (démarrage rapide sur Vercel)
@@ -806,6 +867,8 @@ async function openDatabase({ url, authToken }) {
     CREATE INDEX IF NOT EXISTS idx_media_pending ON media(owner_id, created_at) WHERE pending = 1;
     CREATE INDEX IF NOT EXISTS idx_users_banned ON users(id) WHERE banned_at IS NOT NULL;
   `);
+  await client.executeMultiple(COUNTERS);
+  await countAll(client);
   await upgradeFromAurum(client, have);
   await tidyLabels(client);
   // Une base qui a déjà eu un administrateur n'en désigne plus jamais un automatiquement

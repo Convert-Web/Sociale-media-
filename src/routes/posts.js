@@ -348,7 +348,7 @@ module.exports = function postRoutes(ctx) {
         id, dayOf(now),
       );
     }
-    const { views } = await db.get('SELECT (SELECT COALESCE(SUM(plays), 0) FROM video_views WHERE post_id = ?) + guest_views AS views FROM posts WHERE id = ?', id, id);
+    const { views } = await db.get('SELECT n_plays + guest_views AS views FROM posts WHERE id = ?', id);
     res.json({ views });
   });
 
